@@ -1,21 +1,25 @@
+
 "use server";
 
 import { auth, db } from "@/firebase/admin";
 import { cookies } from "next/headers";
 
-// Session duration (1 week)
+// Session duration: 7 days.
 const SESSION_DURATION = 60 * 60 * 24 * 7;
 
-// Set session cookie
+// Create a secure Firebase session cookie.
 export async function setSessionCookie(idToken: string) {
+  await auth.verifyIdToken(idToken, true);
+
   const cookieStore = await cookies();
 
-  // Create session cookie
-  const sessionCookie = await auth.createSessionCookie(idToken, {
-    expiresIn: SESSION_DURATION * 1000, // milliseconds
-  });
+  const sessionCookie = await auth.createSessionCookie(
+    idToken,
+    {
+      expiresIn: SESSION_DURATION * 1000,
+    }
+  );
 
-  // Set cookie in the browser
   cookieStore.set("session", sessionCookie, {
     maxAge: SESSION_DURATION,
     httpOnly: true,
@@ -24,103 +28,223 @@ export async function setSessionCookie(idToken: string) {
     sameSite: "lax",
   });
 }
-// lib/actions/auth.action.ts
 
+// Create a verified user profile.
 export async function signUp(params: SignUpParams) {
-  const { uid, name, email } = params;
+  const { uid, name, email, idToken } = params;
 
   try {
-    const userRef = db.collection("users").doc(uid);
-    
-    // 1. Wrap the lookup safely
-    let userExists = false;
-    try {
-      const userRecord = await userRef.get();
-      userExists = userRecord.exists;
-    } catch (e: any) {
-      // If collection doesn't exist yet in fresh DB, ignore 5 NOT_FOUND
-      if (e?.code !== 5) throw e;
-    }
-
-    if (userExists) {
+    if (
+      typeof uid !== "string" ||
+      typeof name !== "string" ||
+      typeof email !== "string" ||
+      typeof idToken !== "string"
+    ) {
       return {
         success: false,
-        message: "User already exists.",
+        message: "Invalid account information.",
       };
     }
 
-    // 2. Create the user document (This will automatically create the 'users' collection!)
-    await userRef.set({
-      name,
-      email,
-      userId: uid,
-      createdAt: new Date().toISOString(),
+    const claims = await auth.verifyIdToken(
+      idToken,
+      true
+    );
+
+    if (
+      claims.uid !== uid ||
+      !claims.email ||
+      claims.email.toLowerCase() !==
+        email.trim().toLowerCase()
+    ) {
+      return {
+        success: false,
+        message: "Invalid authentication credentials.",
+      };
+    }
+
+    const normalizedName = name.trim();
+
+    if (
+      normalizedName.length < 3 ||
+      normalizedName.length > 100
+    ) {
+      return {
+        success: false,
+        message: "Please enter a valid name.",
+      };
+    }
+
+    const userRef = db
+      .collection("users")
+      .doc(claims.uid);
+
+    // Avoid duplicate profiles and preserve existing data.
+    await db.runTransaction(async (transaction) => {
+      const userRecord = await transaction.get(userRef);
+
+      if (!userRecord.exists) {
+        transaction.set(userRef, {
+          name: normalizedName,
+          email: claims.email,
+          userId: claims.uid,
+          profileURL: "/profile.svg",
+          profileImage: "/profile.svg",
+          createdAt: new Date().toISOString(),
+        });
+      }
     });
 
-    return { success: true };
-  } catch (error) {
-    console.error("Error creating user:", error);
-    return { success: false, error: (error as Error).message };
-  }
-}
-
-export async function signIn(params: SignInParams) {
-  const { email, idToken } = params;
-
-  try {
-    const userRecord = await auth.getUserByEmail(email);
-    if (!userRecord)
-      return {
-        success: false,
-        message: "User does not exist. Create an account.",
-      };
-
-    await setSessionCookie(idToken);
-  } catch (error: any) {
-    console.log("");
-
+    return {
+      success: true,
+      message: "Account created successfully.",
+    };
+  } catch {
     return {
       success: false,
-      message: "Failed to log into account. Please try again.",
+      message: "Unable to create account. Please try again.",
     };
   }
 }
 
-// Sign out user by clearing the session cookie
+// Verify credentials and establish a session.
+export async function signIn(params: SignInParams) {
+  const { email, idToken } = params;
+
+  try {
+    if (
+      typeof email !== "string" ||
+      typeof idToken !== "string"
+    ) {
+      return {
+        success: false,
+        message: "Invalid authentication credentials.",
+      };
+    }
+
+    const claims = await auth.verifyIdToken(
+      idToken,
+      true
+    );
+
+    if (
+      !claims.email ||
+      claims.email.toLowerCase() !==
+        email.trim().toLowerCase()
+    ) {
+      return {
+        success: false,
+        message: "Invalid authentication credentials.",
+      };
+    }
+
+    const userDoc = await db
+      .collection("users")
+      .doc(claims.uid)
+      .get();
+
+    if (!userDoc.exists) {
+      return {
+        success: false,
+        message: "Account profile not found.",
+      };
+    }
+
+    await setSessionCookie(idToken);
+
+    return {
+      success: true,
+      message: "Signed in successfully.",
+    };
+  } catch {
+    return {
+      success: false,
+      message: "Failed to sign in. Please try again.",
+    };
+  }
+}
+
+// Remove the server session cookie.
 export async function signOut() {
   const cookieStore = await cookies();
 
   cookieStore.delete("session");
 }
 
-// Get current user from session cookie
-export async function getCurrentUser() {
+// Retrieve the authenticated user.
+export async function getCurrentUser(): Promise<User | null> {
+  const cookieStore = await cookies();
+
+  const sessionCookie =
+    cookieStore.get("session")?.value;
+
+  if (!sessionCookie) {
+    return null;
+  }
+
   try {
-    const sessionCookie = (await cookies()).get("session")?.value;
-    if (!sessionCookie) return null;
+    const decodedClaims =
+      await auth.verifySessionCookie(
+        sessionCookie,
+        true
+      );
 
-    const decodedClaims = await auth.verifySessionCookie(sessionCookie, true);
-    if (!decodedClaims?.uid) return null;
-
-    let userDoc;
-    try {
-      userDoc = await db.collection("users").doc(decodedClaims.uid).get();
-    } catch (dbError: any) {
-      console.error("Firestore user fetch error:", dbError?.message);
+    if (!decodedClaims.uid) {
       return null;
     }
 
-    if (!userDoc || !userDoc.exists) return null;
+    const userDoc = await db
+      .collection("users")
+      .doc(decodedClaims.uid)
+      .get();
 
-    return { id: userDoc.id, ...userDoc.data() };
-  } catch (error) {
-    console.error("Error in getCurrentUser:", error);
+    if (!userDoc.exists) {
+      return null;
+    }
+
+    const data = userDoc.data();
+
+    if (!data) {
+      return null;
+    }
+
+    return {
+      id: userDoc.id,
+
+      userId: decodedClaims.uid,
+
+      name:
+        typeof data.name === "string" &&
+        data.name.trim()
+          ? data.name
+          : "Candidate",
+
+      email:
+        decodedClaims.email ??
+        (typeof data.email === "string"
+          ? data.email
+          : ""),
+
+      profileURL:
+        typeof data.profileURL === "string" &&
+        data.profileURL
+          ? data.profileURL
+          : "/profile.svg",
+
+      profileImage:
+        typeof data.profileImage === "string" &&
+        data.profileImage
+          ? data.profileImage
+          : "/profile.svg",
+    };
+  } catch {
     return null;
   }
 }
 
-// Check if user is authenticated
-export async function isAuthenticated() {
+// Check whether a valid user session exists.
+export async function isAuthenticated(): Promise<boolean> {
   const user = await getCurrentUser();
-  return !!user;
+
+  return Boolean(user);
 }

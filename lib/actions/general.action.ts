@@ -7,10 +7,10 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/firebase/admin";
 import { feedbackSchema } from "@/constants";
 
-// Helper to clean invalid trailing commas in JSON strings if needed
-function cleanJSON(text: string) {
-  return text.replace(/,\s*([}\]])/g, "$1");
-}
+// // Helper to clean invalid trailing commas in JSON strings if needed
+// function cleanJSON(text: string) {
+//   return text.replace(/,\s*([}\]])/g, "$1");
+// }
 
 // ==========================================
 // 1. CREATE INTERVIEW (NEWLY ADDED)

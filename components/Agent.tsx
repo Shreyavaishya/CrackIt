@@ -1,18 +1,25 @@
+﻿
 "use client";
 
 import Image from "next/image";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 
 import { cn } from "@/lib/utils";
 import { vapi } from "@/lib/vapi.sdk";
 import { interviewer } from "@/constants";
-import { createFeedback, createInterview } from "@/lib/actions/general.action";
+
+import {
+  createFeedback,
+  createInterview,
+} from "@/lib/actions/general.action";
 
 enum CallStatus {
   INACTIVE = "INACTIVE",
   CONNECTING = "CONNECTING",
   ACTIVE = "ACTIVE",
+  ENDING = "ENDING",
   FINISHED = "FINISHED",
 }
 
@@ -32,38 +39,120 @@ const Agent = ({
   techstack = [],
 }: AgentProps) => {
   const router = useRouter();
-  const [callStatus, setCallStatus] = useState<CallStatus>(CallStatus.INACTIVE);
+
+  const [callStatus, setCallStatus] = useState<CallStatus>(
+    CallStatus.INACTIVE
+  );
+
   const [messages, setMessages] = useState<SavedMessage[]>([]);
+  const [partialMessage, setPartialMessage] = useState("");
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
 
-  // Keep a reference to messages to avoid stale closures inside Vapi handlers
   const messagesRef = useRef<SavedMessage[]>([]);
-  messagesRef.current = messages;
+  const completionRef = useRef(false);
+  const callStartedRef = useRef(false);
 
-  // 1. Setup Vapi Event Listeners
+  // Register Vapi event listeners.
   useEffect(() => {
     const onCallStart = () => {
+      callStartedRef.current = true;
+      setErrorMessage("");
       setCallStatus(CallStatus.ACTIVE);
     };
 
     const onCallEnd = () => {
-      setCallStatus(CallStatus.FINISHED);
-    };
+      setIsSpeaking(false);
+      setPartialMessage("");
 
-    const onMessage = (message: any) => {
-      if (message.type === "transcript" && message.transcriptType === "final") {
-        const newMessage: SavedMessage = {
-          role: message.role,
-          content: message.transcript,
-        };
-        setMessages((prev) => [...prev, newMessage]);
+      if (callStartedRef.current) {
+        setCallStatus(CallStatus.FINISHED);
+      } else {
+        setCallStatus(CallStatus.INACTIVE);
       }
     };
 
-    const onSpeechStart = () => setIsSpeaking(true);
-    const onSpeechEnd = () => setIsSpeaking(false);
-    const onError = (error: Error) => console.error("Vapi Error:", error);
+    const onMessage = (message: unknown) => {
+      if (!message || typeof message !== "object") {
+        return;
+      }
+
+      if (
+        !("type" in message) ||
+        message.type !== "transcript" ||
+        !("transcriptType" in message) ||
+        !("role" in message) ||
+        !("transcript" in message)
+      ) {
+        return;
+      }
+
+      const messageRole = message.role;
+
+      if (
+        messageRole !== "user" &&
+        messageRole !== "assistant" &&
+        messageRole !== "system"
+      ) {
+        return;
+      }
+
+      if (typeof message.transcript !== "string") {
+        return;
+      }
+
+      const content = message.transcript.trim();
+
+      if (!content) return;
+
+      // Show partial transcripts while someone is speaking.
+      if (message.transcriptType === "partial") {
+        setPartialMessage(content);
+        return;
+      }
+
+      if (message.transcriptType !== "final") {
+        return;
+      }
+
+      const newMessage: SavedMessage = {
+        role: messageRole,
+        content,
+      };
+
+      const updatedMessages = [
+        ...messagesRef.current,
+        newMessage,
+      ];
+
+      messagesRef.current = updatedMessages;
+
+      setMessages(updatedMessages);
+      setPartialMessage("");
+    };
+
+    const onSpeechStart = () => {
+      setIsSpeaking(true);
+    };
+
+    const onSpeechEnd = () => {
+      setIsSpeaking(false);
+    };
+
+    const onError = (error: unknown) => {
+      console.error("Vapi error:", error);
+
+      setErrorMessage(
+        "The voice connection encountered an error."
+      );
+
+      setIsSpeaking(false);
+
+      if (!callStartedRef.current) {
+        setCallStatus(CallStatus.INACTIVE);
+      }
+    };
 
     vapi.on("call-start", onCallStart);
     vapi.on("call-end", onCallEnd);
@@ -82,148 +171,284 @@ const Agent = ({
     };
   }, []);
 
-  // 2. Save Data & Navigate when Call Status reaches FINISHED
+  // Process the interview after Vapi confirms the call ended.
   useEffect(() => {
-    const handleCallFinished = async () => {
-      if (callStatus !== CallStatus.FINISHED || isProcessing) return;
+    if (
+      callStatus !== CallStatus.FINISHED ||
+      completionRef.current
+    ) {
+      return;
+    }
 
+    completionRef.current = true;
+
+    const handleCallFinished = async () => {
       setIsProcessing(true);
 
       try {
+        if (!userId) {
+          throw new Error("User session is unavailable.");
+        }
+
+        const transcript = [...messagesRef.current];
+
+        if (transcript.length === 0) {
+          toast.error(
+            "No conversation was recorded. Please try again."
+          );
+
+          setCallStatus(CallStatus.INACTIVE);
+          return;
+        }
+
         if (type === "generate") {
-          // ✅ FIX: Write newly generated interview details to Firestore BEFORE navigating!
-          await createInterview({
-            userId: userId!,
+          const result = await createInterview({
+            userId,
             role,
             type,
             techstack,
             questions,
-            transcript: messagesRef.current,
+            transcript,
           });
+
+          if (!result.success) {
+            throw new Error("Unable to save interview.");
+          }
+
+          toast.success("Interview saved successfully.");
 
           router.push("/");
           router.refresh();
         } else {
-          // Process feedback for an active interview
-          const { success, feedbackId: id } = await createFeedback({
-            interviewId: interviewId!,
-            userId: userId!,
-            transcript: messagesRef.current,
+          if (!interviewId) {
+            throw new Error("Interview ID is missing.");
+          }
+
+          const result = await createFeedback({
+            interviewId,
+            userId,
+            transcript,
             feedbackId,
           });
 
-          if (success && id) {
-            router.push(`/interview/${interviewId}/feedback`);
-          } else {
-            console.error("Error saving feedback");
-            router.push("/");
-            router.refresh();
+          if (!result.success || !result.feedbackId) {
+            throw new Error("Unable to generate feedback.");
           }
+
+          toast.success("Your interview feedback is ready.");
+
+          router.push(`/interview/${interviewId}/feedback`);
+          router.refresh();
         }
       } catch (error) {
-        console.error("Error processing completion:", error);
-        router.push("/");
-        router.refresh();
+        console.error("Interview completion error:", error);
+
+        setErrorMessage(
+          "Unable to save your interview. Please try again."
+        );
+
+        toast.error("Unable to process your interview.");
+
+        setCallStatus(CallStatus.INACTIVE);
+      } finally {
+        setIsProcessing(false);
       }
     };
 
-    handleCallFinished();
-  }, [callStatus, feedbackId, interviewId, isProcessing, role, router, techstack, type, userId, questions]);
+    void handleCallFinished();
+  }, [
+    callStatus,
+    feedbackId,
+    interviewId,
+    questions,
+    role,
+    router,
+    techstack,
+    type,
+    userId,
+  ]);
 
-  // 3. Initiate Call
+  // Start a new voice call.
   const handleCall = async () => {
-  setCallStatus(CallStatus.CONNECTING);
+    if (!userId) {
+      toast.error("Please sign in before starting an interview.");
+      return;
+    }
 
-  try {
-    if (type === "generate") {
-      await vapi.start(
-        undefined,
-        undefined,
-        undefined,
-        process.env.NEXT_PUBLIC_VAPI_WORKFLOW_ID!,
-        {
-          variableValues: {
-            username: userName,
-            userid: userId,
-            role: role || "Software Engineer", // 👈 NOW PASSED TO VAPI WORKFLOW
-            techstack: Array.isArray(techstack) ? techstack.join(", ") : techstack, // 👈 NOW PASSED TO VAPI WORKFLOW
-          },
+    if (
+      callStatus === CallStatus.CONNECTING ||
+      callStatus === CallStatus.ACTIVE ||
+      callStatus === CallStatus.ENDING ||
+      isProcessing
+    ) {
+      return;
+    }
+
+    if (type === "interview" && !interviewId) {
+      toast.error("Interview information is missing.");
+      return;
+    }
+
+    messagesRef.current = [];
+    completionRef.current = false;
+    callStartedRef.current = false;
+
+    setMessages([]);
+    setPartialMessage("");
+    setErrorMessage("");
+    setIsProcessing(false);
+    setIsSpeaking(false);
+
+    setCallStatus(CallStatus.CONNECTING);
+
+    try {
+      if (type === "generate") {
+        const workflowId =
+          process.env.NEXT_PUBLIC_VAPI_WORKFLOW_ID;
+
+        if (!workflowId) {
+          throw new Error("Vapi workflow ID is missing.");
         }
-      );
-    } else {
-      let formattedQuestions = "";
-      if (questions && questions.length > 0) {
-        formattedQuestions = questions
+
+        await vapi.start(
+          undefined,
+          undefined,
+          undefined,
+          workflowId,
+          {
+            variableValues: {
+              username: userName,
+              userid: userId,
+              role: role || "Software Engineer",
+              techstack: Array.isArray(techstack)
+                ? techstack.join(", ")
+                : techstack,
+            },
+          }
+        );
+      } else {
+        const formattedQuestions = questions
           .map((question) => `- ${question}`)
           .join("\n");
+
+        await vapi.start(interviewer, {
+          variableValues: {
+            questions: formattedQuestions,
+          },
+        });
       }
+    } catch (error) {
+      console.error("Failed to start Vapi call:", error);
 
-      await vapi.start(interviewer, {
-        variableValues: {
-          questions: formattedQuestions,
-        },
-      });
-    }
-  } catch (error) {
-    console.error("Failed to start Vapi call:", error);
-    setCallStatus(CallStatus.INACTIVE);
-  }
-};
+      setErrorMessage(
+        "Unable to start the call. Check your microphone permissions and connection."
+      );
 
-  // 4. Disconnect Gracefully
-  const handleDisconnect = () => {
-    try {
-      setCallStatus(CallStatus.FINISHED);
-      vapi.stop();
-    } catch (err) {
-      console.log("Call disconnected cleanly");
+      setCallStatus(CallStatus.INACTIVE);
+
+      toast.error("Unable to start the interview.");
     }
   };
 
-  const latestMessage = messages[messages.length - 1]?.content;
-  const isCallInactiveOrFinished =
-    callStatus === CallStatus.INACTIVE || callStatus === CallStatus.FINISHED;
+  // Wait for the call-end event before generating feedback.
+  const handleDisconnect = () => {
+    if (callStatus !== CallStatus.ACTIVE) {
+      return;
+    }
+
+    setCallStatus(CallStatus.ENDING);
+
+    try {
+      vapi.stop();
+    } catch (error) {
+      console.error("Failed to disconnect call:", error);
+
+      setCallStatus(CallStatus.ACTIVE);
+
+      toast.error("Unable to end the call. Please try again.");
+    }
+  };
+
+  const latestMessage =
+    partialMessage ||
+    messages[messages.length - 1]?.content ||
+    "";
+
+  const isCallBusy =
+    callStatus === CallStatus.CONNECTING ||
+    callStatus === CallStatus.ENDING ||
+    callStatus === CallStatus.FINISHED ||
+    isProcessing;
+
+  const statusLabel = isProcessing
+    ? "Saving..."
+    : callStatus === CallStatus.CONNECTING
+      ? "Connecting..."
+      : callStatus === CallStatus.ENDING
+        ? "Ending call..."
+        : callStatus === CallStatus.FINISHED
+          ? "Processing..."
+          : "Start Call";
 
   return (
     <>
       <div className="call-view">
-        {/* AI Interviewer Card */}
+        {/* AI Interviewer */}
         <div className="card-interviewer">
           <div className="avatar">
             <Image
               src="/ai-avatar.png"
-              alt="profile-image"
+              alt="AI interviewer"
               width={65}
               height={54}
               className="object-cover"
             />
-            {isSpeaking && <span className="animate-speak" />}
+
+            {isSpeaking && (
+              <span className="animate-speak" />
+            )}
           </div>
+
           <h3>AI Interviewer</h3>
+
+          <p className="text-sm opacity-70">
+            {callStatus === CallStatus.ACTIVE
+              ? isSpeaking
+                ? "Speaking..."
+                : "Listening..."
+              : callStatus === CallStatus.CONNECTING
+                ? "Connecting..."
+                : "Ready"}
+          </p>
         </div>
 
-        {/* User Profile Card */}
+        {/* Candidate */}
         <div className="card-border">
           <div className="card-content">
             <Image
-              src="/user-avatar.png"
-              alt="profile-image"
-              width={539}
-              height={539}
+              src="/profile.svg"
+              alt="Candidate profile"
+              width={120}
+              height={120}
               className="rounded-full object-cover size-[120px]"
             />
+
             <h3>{userName}</h3>
+
+            <p className="text-sm opacity-70">
+              Candidate
+            </p>
           </div>
         </div>
       </div>
 
-      {/* Live Transcript Display */}
-      {messages.length > 0 && (
+      {/* Live transcript */}
+      {latestMessage && (
         <div className="transcript-border">
           <div className="transcript">
             <p
-              key={messages.length}
-              className="transition-opacity duration-500 opacity-0 animate-fadeIn"
+              className="transition-opacity duration-300"
+              aria-live="polite"
             >
               {latestMessage}
             </p>
@@ -231,32 +456,44 @@ const Agent = ({
         </div>
       )}
 
-      {/* Call Controls */}
+      {/* Connection error */}
+      {errorMessage && (
+        <div
+          role="alert"
+          className="w-full rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400"
+        >
+          {errorMessage}
+        </div>
+      )}
+
+      {/* Call controls */}
       <div className="w-full flex justify-center">
-        {callStatus !== CallStatus.ACTIVE ? (
+        {callStatus === CallStatus.ACTIVE ? (
           <button
-            className="relative btn-call"
+            type="button"
+            className="btn-disconnect"
+            onClick={handleDisconnect}
+          >
+            End Call
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="relative btn-call disabled:cursor-not-allowed disabled:opacity-60"
             onClick={handleCall}
-            disabled={callStatus === CallStatus.CONNECTING || isProcessing}
+            disabled={isCallBusy}
           >
             <span
               className={cn(
                 "absolute animate-ping rounded-full opacity-75",
-                callStatus !== CallStatus.CONNECTING && "hidden"
+                callStatus !== CallStatus.CONNECTING &&
+                  "hidden"
               )}
             />
 
             <span className="relative">
-              {isProcessing
-                ? "Saving..."
-                : isCallInactiveOrFinished
-                ? "Start Call"
-                : "Connecting..."}
+              {statusLabel}
             </span>
-          </button>
-        ) : (
-          <button className="btn-disconnect" onClick={handleDisconnect}>
-            End Call
           </button>
         )}
       </div>
