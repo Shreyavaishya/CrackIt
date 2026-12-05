@@ -1,0 +1,526 @@
+
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import {
+  GoogleGenAI,
+  type Session,
+} from "@google/genai";
+
+import {
+  decodePCM,
+  encodePCM,
+  resampleAudio,
+} from "@/lib/audio/pcm";
+
+export type LiveStatus =
+  | "idle"
+  | "connecting"
+  | "active"
+  | "ended"
+  | "error";
+
+export interface TranscriptMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export function useGeminiLive(interviewId: string) {
+  const [status, setStatus] = useState<LiveStatus>("idle");
+  const [error, setError] = useState("");
+  const [muted, setMuted] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [duration, setDuration] = useState(15);
+
+  const [messages, setMessages] = useState<
+    TranscriptMessage[]
+  >([]);
+
+  const sessionRef = useRef<Session | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const inputContextRef = useRef<AudioContext | null>(null);
+  const outputContextRef = useRef<AudioContext | null>(null);
+
+  const workletRef = useRef<AudioWorkletNode | null>(null);
+
+  const sourcesRef = useRef<Set<AudioBufferSourceNode>>(
+    new Set()
+  );
+
+  const nextPlaybackRef = useRef(0);
+  const mutedRef = useRef(false);
+  const runningRef = useRef(false);
+  const generationRef = useRef(0);
+  const startedAtRef = useRef(0);
+
+  const transcriptRef = useRef<TranscriptMessage[]>([]);
+
+  const stopPlayback = useCallback(() => {
+    for (const source of sourcesRef.current) {
+      try {
+        source.stop();
+      } catch {
+        // Already stopped.
+      }
+
+      source.disconnect();
+    }
+
+    sourcesRef.current.clear();
+    nextPlaybackRef.current = 0;
+    setSpeaking(false);
+  }, []);
+
+  const cleanup = useCallback(() => {
+    runningRef.current = false;
+    generationRef.current += 1;
+
+    const session = sessionRef.current;
+    sessionRef.current = null;
+
+    try {
+      session?.close();
+    } catch {
+      // Connection may already be closed.
+    }
+
+    workletRef.current?.disconnect();
+
+    if (workletRef.current) {
+      workletRef.current.port.onmessage = null;
+    }
+
+    workletRef.current = null;
+
+    streamRef.current?.getTracks().forEach((track) => {
+      track.stop();
+    });
+
+    streamRef.current = null;
+
+    stopPlayback();
+
+    const input = inputContextRef.current;
+    const output = outputContextRef.current;
+
+    inputContextRef.current = null;
+    outputContextRef.current = null;
+
+    if (input && input.state !== "closed") {
+      void input.close().catch(() => {});
+    }
+
+    if (output && output.state !== "closed") {
+      void output.close().catch(() => {});
+    }
+  }, [stopPlayback]);
+
+  const appendTranscript = useCallback(
+    (role: TranscriptMessage["role"], text: string) => {
+      if (!text) return;
+
+      const updated = [...transcriptRef.current];
+      const last = updated[updated.length - 1];
+
+      if (last?.role === role) {
+        updated[updated.length - 1] = {
+          role,
+          content: last.content + text,
+        };
+      } else {
+        updated.push({ role, content: text });
+      }
+
+      transcriptRef.current = updated;
+      setMessages(updated);
+    },
+    []
+  );
+
+  const playAudio = useCallback(
+    (base64: string, mimeType?: string) => {
+      const context = outputContextRef.current;
+
+      if (!context || context.state === "closed") return;
+
+      const samples = decodePCM(base64);
+
+      if (!samples.length) return;
+
+      const rateMatch = mimeType?.match(/rate=(\d+)/);
+      const sampleRate = rateMatch
+        ? Number(rateMatch[1])
+        : 24000;
+
+      const buffer = context.createBuffer(
+        1,
+        samples.length,
+        sampleRate
+      );
+
+      buffer.getChannelData(0).set(samples);
+
+      const source = context.createBufferSource();
+
+      source.buffer = buffer;
+      source.connect(context.destination);
+
+      const startTime = Math.max(
+        context.currentTime + 0.025,
+        nextPlaybackRef.current
+      );
+
+      nextPlaybackRef.current =
+        startTime + buffer.duration;
+
+      sourcesRef.current.add(source);
+      setSpeaking(true);
+
+      source.onended = () => {
+        source.disconnect();
+        sourcesRef.current.delete(source);
+
+        if (sourcesRef.current.size === 0) {
+          setSpeaking(false);
+        }
+      };
+
+      source.start(startTime);
+    },
+    []
+  );
+
+  const stop = useCallback(() => {
+    cleanup();
+    setStatus("ended");
+
+    return [...transcriptRef.current];
+  }, [cleanup]);
+
+  const start = useCallback(async () => {
+    if (runningRef.current) return;
+
+    cleanup();
+
+    const generation = generationRef.current;
+
+    runningRef.current = true;
+    mutedRef.current = false;
+    transcriptRef.current = [];
+
+    setStatus("connecting");
+    setError("");
+    setMuted(false);
+    setMessages([]);
+    setElapsed(0);
+
+    const isCurrent = () =>
+      runningRef.current &&
+      generationRef.current === generation;
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error(
+          "Microphone access requires localhost or HTTPS."
+        );
+      }
+
+      const outputContext = new AudioContext();
+      outputContextRef.current = outputContext;
+
+      await outputContext.resume();
+
+      if (!isCurrent()) return;
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      if (!isCurrent()) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      streamRef.current = stream;
+
+      const inputContext = new AudioContext();
+
+      inputContextRef.current = inputContext;
+
+      await inputContext.audioWorklet.addModule(
+        "/worklets/pcm-processor.js"
+      );
+
+      await inputContext.resume();
+
+      if (!isCurrent()) return;
+
+      const response = await fetch("/api/live/token", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ interviewId }),
+      });
+
+      const result = await response.json();
+
+      if (!isCurrent()) return;
+
+      if (!response.ok || !result.token) {
+        throw new Error(
+          result.error || "Unable to initialize interview."
+        );
+      }
+
+      setDuration(result.duration ?? 15);
+
+      const ai = new GoogleGenAI({
+        apiKey: result.token,
+        httpOptions: {
+          apiVersion: "v1alpha",
+        },
+      });
+
+      let setupReady = false;
+      let connectedSession: Session | null = null;
+      let activated = false;
+
+      const activate = () => {
+        if (
+          !isCurrent() ||
+          !setupReady ||
+          !connectedSession ||
+          activated
+        ) {
+          return;
+        }
+
+        activated = true;
+
+        const session = connectedSession;
+
+        const microphone =
+          inputContext.createMediaStreamSource(stream);
+
+        const worklet = new AudioWorkletNode(
+          inputContext,
+          "pcm-processor"
+        );
+
+        workletRef.current = worklet;
+
+        const silentOutput = inputContext.createGain();
+        silentOutput.gain.value = 0;
+
+        microphone.connect(worklet);
+        worklet.connect(silentOutput);
+        silentOutput.connect(inputContext.destination);
+
+        worklet.port.onmessage = (
+          event: MessageEvent<Float32Array>
+        ) => {
+          if (!isCurrent() || mutedRef.current) return;
+
+          const samples = resampleAudio(
+            event.data,
+            inputContext.sampleRate,
+            16000
+          );
+
+          try {
+            session.sendRealtimeInput({
+              audio: {
+                data: encodePCM(samples),
+                mimeType: "audio/pcm;rate=16000",
+              },
+            });
+          } catch {
+            if (!isCurrent()) return;
+
+            cleanup();
+            setError("Audio connection was interrupted.");
+            setStatus("error");
+          }
+        };
+
+        startedAtRef.current = Date.now();
+        setStatus("active");
+
+        session.sendRealtimeInput({
+          text: "Please begin the mock interview.",
+        });
+      };
+
+      const session = await ai.live.connect({
+        model: result.model,
+
+        callbacks: {
+          onopen() {
+            // Wait for setupComplete before sending audio.
+          },
+
+          onmessage(message) {
+            if (!isCurrent()) return;
+
+            if (message.setupComplete) {
+              setupReady = true;
+              activate();
+            }
+
+            const content = message.serverContent;
+
+            if (!content) return;
+
+            if (content.interrupted) {
+              stopPlayback();
+            }
+
+            if (content.inputTranscription?.text) {
+              appendTranscript(
+                "user",
+                content.inputTranscription.text
+              );
+            }
+
+            if (content.outputTranscription?.text) {
+              appendTranscript(
+                "assistant",
+                content.outputTranscription.text
+              );
+            }
+
+            if (!content.interrupted) {
+              for (const part of content.modelTurn?.parts ?? []) {
+                const audio = part.inlineData;
+
+                if (
+                  audio?.data &&
+                  audio.mimeType?.startsWith("audio/")
+                ) {
+                  playAudio(audio.data, audio.mimeType);
+                }
+              }
+            }
+          },
+
+          onerror() {
+            if (!isCurrent()) return;
+
+            cleanup();
+            setError("The live connection encountered an error.");
+            setStatus("error");
+          },
+
+          onclose(event) {
+            if (!isCurrent()) return;
+
+            cleanup();
+
+            if (event.code === 1000) {
+              setStatus("ended");
+            } else {
+              setError(
+                `Voice connection closed (${event.code}).`
+              );
+
+              setStatus("error");
+            }
+          },
+        },
+      });
+
+      if (!isCurrent()) {
+        session.close();
+        return;
+      }
+
+      connectedSession = session;
+      sessionRef.current = session;
+
+      activate();
+    } catch (cause) {
+      if (!isCurrent()) return;
+
+      cleanup();
+
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Unable to start voice interview."
+      );
+
+      setStatus("error");
+    }
+  }, [
+    interviewId,
+    appendTranscript,
+    cleanup,
+    playAudio,
+    stopPlayback,
+  ]);
+
+  const toggleMute = useCallback(() => {
+    const next = !mutedRef.current;
+
+    mutedRef.current = next;
+    setMuted(next);
+
+    streamRef.current?.getAudioTracks().forEach((track) => {
+      track.enabled = !next;
+    });
+
+    if (next) {
+      try {
+        sessionRef.current?.sendRealtimeInput({
+          audioStreamEnd: true,
+        });
+      } catch {
+        // Connection may already be closing.
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (status !== "active") return;
+
+    const timer = window.setInterval(() => {
+      const seconds = Math.floor(
+        (Date.now() - startedAtRef.current) / 1000
+      );
+
+      setElapsed(seconds);
+
+      if (seconds >= duration * 60) {
+        stop();
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [status, duration, stop]);
+
+  useEffect(() => {
+    return cleanup;
+  }, [cleanup]);
+
+  return {
+    status,
+    error,
+    muted,
+    speaking,
+    elapsed,
+    duration,
+    messages,
+    start,
+    stop,
+    toggleMute,
+  };
+}

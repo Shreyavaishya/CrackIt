@@ -1,504 +1,269 @@
 ﻿
 "use client";
 
-import Image from "next/image";
-import { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
-import { toast } from "sonner";
-
-import { cn } from "@/lib/utils";
-import { vapi } from "@/lib/vapi.sdk";
-import { interviewer } from "@/constants";
-
 import {
-  createFeedback,
-  createInterview,
-} from "@/lib/actions/general.action";
+  AudioLines,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Loader2,
+  Clock3,
+  MessageSquare,
+  ArrowLeft,
+} from "lucide-react";
 
-enum CallStatus {
-  INACTIVE = "INACTIVE",
-  CONNECTING = "CONNECTING",
-  ACTIVE = "ACTIVE",
-  ENDING = "ENDING",
-  FINISHED = "FINISHED",
+import Link from "next/link";
+
+import { useGeminiLive } from "@/hooks/useGeminiLive";
+
+function formatTime(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+
+  return `${String(minutes).padStart(2, "0")}:${String(
+    remainder
+  ).padStart(2, "0")}`;
 }
 
-interface SavedMessage {
-  role: "user" | "system" | "assistant";
-  content: string;
-}
-
-const Agent = ({
-  userName,
-  userId,
+export default function Agent({
   interviewId,
-  feedbackId,
-  type = "interview",
-  questions = [],
-  role = "",
-  techstack = [],
-}: AgentProps) => {
-  const router = useRouter();
-
-  const [callStatus, setCallStatus] = useState<CallStatus>(
-    CallStatus.INACTIVE
-  );
-
-  const [messages, setMessages] = useState<SavedMessage[]>([]);
-  const [partialMessage, setPartialMessage] = useState("");
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
-
-  const messagesRef = useRef<SavedMessage[]>([]);
-  const completionRef = useRef(false);
-  const callStartedRef = useRef(false);
-
-  // Register Vapi event listeners.
-  useEffect(() => {
-    const onCallStart = () => {
-      callStartedRef.current = true;
-      setErrorMessage("");
-      setCallStatus(CallStatus.ACTIVE);
-    };
-
-    const onCallEnd = () => {
-      setIsSpeaking(false);
-      setPartialMessage("");
-
-      if (callStartedRef.current) {
-        setCallStatus(CallStatus.FINISHED);
-      } else {
-        setCallStatus(CallStatus.INACTIVE);
-      }
-    };
-
-    const onMessage = (message: unknown) => {
-      if (!message || typeof message !== "object") {
-        return;
-      }
-
-      if (
-        !("type" in message) ||
-        message.type !== "transcript" ||
-        !("transcriptType" in message) ||
-        !("role" in message) ||
-        !("transcript" in message)
-      ) {
-        return;
-      }
-
-      const messageRole = message.role;
-
-      if (
-        messageRole !== "user" &&
-        messageRole !== "assistant" &&
-        messageRole !== "system"
-      ) {
-        return;
-      }
-
-      if (typeof message.transcript !== "string") {
-        return;
-      }
-
-      const content = message.transcript.trim();
-
-      if (!content) return;
-
-      // Show partial transcripts while someone is speaking.
-      if (message.transcriptType === "partial") {
-        setPartialMessage(content);
-        return;
-      }
-
-      if (message.transcriptType !== "final") {
-        return;
-      }
-
-      const newMessage: SavedMessage = {
-        role: messageRole,
-        content,
-      };
-
-      const updatedMessages = [
-        ...messagesRef.current,
-        newMessage,
-      ];
-
-      messagesRef.current = updatedMessages;
-
-      setMessages(updatedMessages);
-      setPartialMessage("");
-    };
-
-    const onSpeechStart = () => {
-      setIsSpeaking(true);
-    };
-
-    const onSpeechEnd = () => {
-      setIsSpeaking(false);
-    };
-
-    const onError = (error: unknown) => {
-      console.error("Vapi error:", error);
-
-      setErrorMessage(
-        "The voice connection encountered an error."
-      );
-
-      setIsSpeaking(false);
-
-      if (!callStartedRef.current) {
-        setCallStatus(CallStatus.INACTIVE);
-      }
-    };
-
-    vapi.on("call-start", onCallStart);
-    vapi.on("call-end", onCallEnd);
-    vapi.on("message", onMessage);
-    vapi.on("speech-start", onSpeechStart);
-    vapi.on("speech-end", onSpeechEnd);
-    vapi.on("error", onError);
-
-    return () => {
-      vapi.off("call-start", onCallStart);
-      vapi.off("call-end", onCallEnd);
-      vapi.off("message", onMessage);
-      vapi.off("speech-start", onSpeechStart);
-      vapi.off("speech-end", onSpeechEnd);
-      vapi.off("error", onError);
-    };
-  }, []);
-
-  // Process the interview after Vapi confirms the call ended.
-  useEffect(() => {
-    if (
-      callStatus !== CallStatus.FINISHED ||
-      completionRef.current
-    ) {
-      return;
-    }
-
-    completionRef.current = true;
-
-    const handleCallFinished = async () => {
-      setIsProcessing(true);
-
-      try {
-        if (!userId) {
-          throw new Error("User session is unavailable.");
-        }
-
-        const transcript = [...messagesRef.current];
-
-        if (transcript.length === 0) {
-          toast.error(
-            "No conversation was recorded. Please try again."
-          );
-
-          setCallStatus(CallStatus.INACTIVE);
-          return;
-        }
-
-        if (type === "generate") {
-          const result = await createInterview({
-            userId,
-            role,
-            type,
-            techstack,
-            questions,
-            transcript,
-          });
-
-          if (!result.success) {
-            throw new Error("Unable to save interview.");
-          }
-
-          toast.success("Interview saved successfully.");
-
-          router.push("/");
-          router.refresh();
-        } else {
-          if (!interviewId) {
-            throw new Error("Interview ID is missing.");
-          }
-
-          const result = await createFeedback({
-            interviewId,
-            userId,
-            transcript,
-            feedbackId,
-          });
-
-          if (!result.success || !result.feedbackId) {
-            throw new Error("Unable to generate feedback.");
-          }
-
-          toast.success("Your interview feedback is ready.");
-
-          router.push(`/interview/${interviewId}/feedback`);
-          router.refresh();
-        }
-      } catch (error) {
-        console.error("Interview completion error:", error);
-
-        setErrorMessage(
-          "Unable to save your interview. Please try again."
-        );
-
-        toast.error("Unable to process your interview.");
-
-        setCallStatus(CallStatus.INACTIVE);
-      } finally {
-        setIsProcessing(false);
-      }
-    };
-
-    void handleCallFinished();
-  }, [
-    callStatus,
-    feedbackId,
-    interviewId,
-    questions,
-    role,
-    router,
-    techstack,
-    type,
-    userId,
-  ]);
-
-  // Start a new voice call.
-  const handleCall = async () => {
-    if (!userId) {
-      toast.error("Please sign in before starting an interview.");
-      return;
-    }
-
-    if (
-      callStatus === CallStatus.CONNECTING ||
-      callStatus === CallStatus.ACTIVE ||
-      callStatus === CallStatus.ENDING ||
-      isProcessing
-    ) {
-      return;
-    }
-
-    if (type === "interview" && !interviewId) {
-      toast.error("Interview information is missing.");
-      return;
-    }
-
-    messagesRef.current = [];
-    completionRef.current = false;
-    callStartedRef.current = false;
-
-    setMessages([]);
-    setPartialMessage("");
-    setErrorMessage("");
-    setIsProcessing(false);
-    setIsSpeaking(false);
-
-    setCallStatus(CallStatus.CONNECTING);
-
-    try {
-      if (type === "generate") {
-        const workflowId =
-          process.env.NEXT_PUBLIC_VAPI_WORKFLOW_ID;
-
-        if (!workflowId) {
-          throw new Error("Vapi workflow ID is missing.");
-        }
-
-        await vapi.start(
-          undefined,
-          undefined,
-          undefined,
-          workflowId,
-          {
-            variableValues: {
-              username: userName,
-              userid: userId,
-              role: role || "Software Engineer",
-              techstack: Array.isArray(techstack)
-                ? techstack.join(", ")
-                : techstack,
-            },
-          }
-        );
-      } else {
-        const formattedQuestions = questions
-          .map((question) => `- ${question}`)
-          .join("\n");
-
-        await vapi.start(interviewer, {
-          variableValues: {
-            questions: formattedQuestions,
-          },
-        });
-      }
-    } catch (error) {
-      console.error("Failed to start Vapi call:", error);
-
-      setErrorMessage(
-        "Unable to start the call. Check your microphone permissions and connection."
-      );
-
-      setCallStatus(CallStatus.INACTIVE);
-
-      toast.error("Unable to start the interview.");
-    }
-  };
-
-  // Wait for the call-end event before generating feedback.
-  const handleDisconnect = () => {
-    if (callStatus !== CallStatus.ACTIVE) {
-      return;
-    }
-
-    setCallStatus(CallStatus.ENDING);
-
-    try {
-      vapi.stop();
-    } catch (error) {
-      console.error("Failed to disconnect call:", error);
-
-      setCallStatus(CallStatus.ACTIVE);
-
-      toast.error("Unable to end the call. Please try again.");
-    }
-  };
-
-  const latestMessage =
-    partialMessage ||
-    messages[messages.length - 1]?.content ||
-    "";
-
-  const isCallBusy =
-    callStatus === CallStatus.CONNECTING ||
-    callStatus === CallStatus.ENDING ||
-    callStatus === CallStatus.FINISHED ||
-    isProcessing;
-
-  const statusLabel = isProcessing
-    ? "Saving..."
-    : callStatus === CallStatus.CONNECTING
-      ? "Connecting..."
-      : callStatus === CallStatus.ENDING
-        ? "Ending call..."
-        : callStatus === CallStatus.FINISHED
-          ? "Processing..."
-          : "Start Call";
+  userName,
+}: {
+  interviewId: string;
+  userName: string;
+}) {
+  const {
+    status,
+    error,
+    muted,
+    speaking,
+    elapsed,
+    duration,
+    messages,
+    start,
+    stop,
+    toggleMute,
+  } = useGeminiLive(interviewId);
+
+  const active = status === "active";
+  const connecting = status === "connecting";
+  const ended = status === "ended";
+
+  const statusLabel = connecting
+    ? "Connecting..."
+    : active
+      ? speaking
+        ? "Interviewer speaking"
+        : muted
+          ? "Microphone muted"
+          : "Listening to you"
+      : ended
+        ? "Interview completed"
+        : status === "error"
+          ? "Connection interrupted"
+          : "Ready to begin";
 
   return (
-    <>
-      <div className="call-view">
-        {/* AI Interviewer */}
-        <div className="card-interviewer">
-          <div className="avatar">
-            <Image
-              src="/ai-avatar.png"
-              alt="AI interviewer"
-              width={65}
-              height={54}
-              className="object-cover"
-            />
+    <section className="mx-auto flex w-full max-w-5xl flex-col gap-5">
 
-            {isSpeaking && (
-              <span className="animate-speak" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm">
+          <span
+            className={`size-2 rounded-full ${
+              active
+                ? "bg-emerald-500"
+                : connecting
+                  ? "animate-pulse bg-amber-500"
+                  : "bg-neutral-500"
+            }`}
+          />
+
+          <span>{statusLabel}</span>
+        </div>
+
+        <div className="flex items-center gap-2 text-sm tabular-nums opacity-70">
+          <Clock3 className="size-4" />
+          {formatTime(elapsed)} / {formatTime(duration * 60)}
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+
+        <div className="flex min-h-64 flex-col items-center justify-center gap-4 rounded-2xl border border-current/10 p-8">
+
+          <div
+            className={`flex size-24 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500 ${
+              speaking ? "animate-pulse" : ""
+            }`}
+          >
+            <AudioLines className="size-10" />
+          </div>
+
+          <div className="text-center">
+            <h3 className="font-semibold">AI Interviewer</h3>
+
+            <p className="mt-1 text-sm opacity-60">
+              {speaking
+                ? "Speaking..."
+                : active
+                  ? "Listening..."
+                  : "Gemini Live"}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex min-h-64 flex-col items-center justify-center gap-4 rounded-2xl border border-current/10 p-8">
+
+          <div className="flex size-24 items-center justify-center rounded-full bg-current/5">
+            {muted ? (
+              <MicOff className="size-9 opacity-50" />
+            ) : (
+              <Mic className="size-9 opacity-70" />
             )}
           </div>
 
-          <h3>AI Interviewer</h3>
+          <div className="text-center">
+            <h3 className="font-semibold">{userName}</h3>
 
-          <p className="text-sm opacity-70">
-            {callStatus === CallStatus.ACTIVE
-              ? isSpeaking
-                ? "Speaking..."
-                : "Listening..."
-              : callStatus === CallStatus.CONNECTING
-                ? "Connecting..."
-                : "Ready"}
-          </p>
-        </div>
-
-        {/* Candidate */}
-        <div className="card-border">
-          <div className="card-content">
-            <Image
-              src="/profile.svg"
-              alt="Candidate profile"
-              width={120}
-              height={120}
-              className="rounded-full object-cover size-[120px]"
-            />
-
-            <h3>{userName}</h3>
-
-            <p className="text-sm opacity-70">
-              Candidate
+            <p className="mt-1 text-sm opacity-60">
+              {muted ? "Muted" : "Candidate"}
             </p>
           </div>
+        </div>
+
+      </div>
+
+      <div className="overflow-hidden rounded-2xl border border-current/10">
+
+        <div className="flex items-center gap-2 border-b border-current/10 px-5 py-4">
+          <MessageSquare className="size-4 opacity-60" />
+
+          <h3 className="text-sm font-medium">
+            Live transcript
+          </h3>
+        </div>
+
+        <div className="flex max-h-96 min-h-40 flex-col gap-4 overflow-y-auto p-5">
+
+          {messages.length === 0 ? (
+            <p className="py-8 text-center text-sm opacity-50">
+              Your conversation will appear here.
+            </p>
+          ) : (
+            messages.map((message, index) => (
+              <div
+                key={index}
+                className={`rounded-xl p-4 ${
+                  message.role === "user"
+                    ? "bg-current/5"
+                    : "border border-current/10"
+                }`}
+              >
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-60">
+                  {message.role === "user"
+                    ? "You"
+                    : "Interviewer"}
+                </p>
+
+                <p className="text-sm leading-relaxed">
+                  {message.content}
+                </p>
+              </div>
+            ))
+          )}
+
         </div>
       </div>
 
-      {/* Live transcript */}
-      {latestMessage && (
-        <div className="transcript-border">
-          <div className="transcript">
-            <p
-              className="transition-opacity duration-300"
-              aria-live="polite"
-            >
-              {latestMessage}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Connection error */}
-      {errorMessage && (
+      {error && (
         <div
           role="alert"
-          className="w-full rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400"
+          className="rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400"
         >
-          {errorMessage}
+          {error}
         </div>
       )}
 
-      {/* Call controls */}
-      <div className="w-full flex justify-center">
-        {callStatus === CallStatus.ACTIVE ? (
-          <button
-            type="button"
-            className="btn-disconnect"
-            onClick={handleDisconnect}
-          >
-            End Call
-          </button>
+      {ended && (
+        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4 text-sm">
+          Your voice session has ended. Feedback generation
+          will be connected in the next update.
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-center gap-3 py-3">
+
+        {active ? (
+          <>
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={muted ? "Unmute microphone" : "Mute microphone"}
+              aria-pressed={muted}
+              className="flex size-12 items-center justify-center rounded-full border border-current/15 transition-colors hover:bg-current/5"
+            >
+              {muted ? (
+                <MicOff className="size-5" />
+              ) : (
+                <Mic className="size-5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => stop()}
+              className="flex items-center gap-2 rounded-xl bg-red-600 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-red-700"
+            >
+              <PhoneOff className="size-4" />
+              End interview
+            </button>
+          </>
+        ) : connecting ? (
+          <>
+            <button
+              disabled
+              className="flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm text-white opacity-70"
+            >
+              <Loader2 className="size-4 animate-spin" />
+              Connecting...
+            </button>
+
+            <button
+              type="button"
+              onClick={() => stop()}
+              className="rounded-xl border border-current/15 px-5 py-3 text-sm"
+            >
+              Cancel
+            </button>
+          </>
         ) : (
           <button
             type="button"
-            className="relative btn-call disabled:cursor-not-allowed disabled:opacity-60"
-            onClick={handleCall}
-            disabled={isCallBusy}
+            onClick={() => void start()}
+            className="flex items-center gap-2 rounded-xl bg-emerald-700 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-emerald-800"
           >
-            <span
-              className={cn(
-                "absolute animate-ping rounded-full opacity-75",
-                callStatus !== CallStatus.CONNECTING &&
-                  "hidden"
-              )}
-            />
+            <Mic className="size-4" />
 
-            <span className="relative">
-              {statusLabel}
-            </span>
+            {ended
+              ? "Start new session"
+              : status === "error"
+                ? "Try again"
+                : "Start interview"}
           </button>
         )}
-      </div>
-    </>
-  );
-};
 
-export default Agent;
+        {!active && !connecting && (
+          <Link
+            href="/"
+            className="flex items-center gap-2 px-4 py-3 text-sm opacity-70 hover:opacity-100"
+          >
+            <ArrowLeft className="size-4" />
+            Dashboard
+          </Link>
+        )}
+
+      </div>
+
+    </section>
+  );
+}

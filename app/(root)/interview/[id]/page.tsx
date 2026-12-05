@@ -1,19 +1,16 @@
 
-import Image from "next/image";
+import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
 
 import Agent from "@/components/Agent";
-import { getRandomInterviewCover } from "@/lib/utils";
 
-import {
-  getFeedbackByInterviewId,
-  getInterviewById,
-} from "@/lib/actions/general.action";
-
+import { getInterviewById } from "@/lib/actions/general.action";
 import { getCurrentUser } from "@/lib/actions/auth.action";
-import DisplayTechIcons from "@/components/DisplayTechIcons";
 
-const InterviewDetails = async ({ params }: RouteParams) => {
+export default async function InterviewDetails({
+  params,
+}: RouteParams) {
   const { id } = await params;
 
   const user = await getCurrentUser();
@@ -22,51 +19,61 @@ const InterviewDetails = async ({ params }: RouteParams) => {
 
   const interview = await getInterviewById(id);
 
-  if (!interview) redirect("/");
-
-  const feedback = await getFeedbackByInterviewId({
-    interviewId: id,
-    userId: user.id,
-    id: "",
-  });
+  if (!interview || interview.userId !== user.id) {
+    redirect("/");
+  }
 
   return (
-    <>
-      <div className="flex flex-row gap-4 justify-between">
-        <div className="flex flex-row gap-4 items-center max-sm:flex-col">
-          <div className="flex flex-row gap-4 items-center">
-            <Image
-              src={getRandomInterviewCover()}
-              alt="Interview cover"
-              width={40}
-              height={40}
-              className="rounded-full object-cover size-[40px]"
-            />
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
 
-            <h3 className="capitalize">
-              {interview.role} Interview
-            </h3>
-          </div>
+      <Link
+        href="/"
+        className="flex w-fit items-center gap-2 text-sm opacity-60 transition-opacity hover:opacity-100"
+      >
+        <ArrowLeft className="size-4" />
+        Back to dashboard
+      </Link>
 
-          <DisplayTechIcons techStack={interview.techstack} />
+      <header className="flex flex-wrap items-start justify-between gap-4">
+
+        <div className="space-y-2">
+          <p className="text-xs font-medium uppercase tracking-wider opacity-50">
+            Practice session
+          </p>
+
+          <h1 className="text-2xl font-semibold">
+            {interview.role}
+          </h1>
+
+          <p className="text-sm opacity-60">
+            {interview.level} · {interview.type} interview
+          </p>
         </div>
 
-        <p className="bg-dark-200 px-4 py-2 rounded-lg h-fit">
-          {interview.type}
-        </p>
-      </div>
+        <span className="rounded-full border border-current/10 px-3 py-1 text-xs">
+          {interview.questions.length} questions
+        </span>
+
+      </header>
+
+      {interview.techstack.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {interview.techstack.map((technology, index) => (
+            <span
+              key={`${technology}-${index}`}
+              className="rounded-lg border border-current/10 px-3 py-1.5 text-xs opacity-70"
+            >
+              {technology}
+            </span>
+          ))}
+        </div>
+      )}
 
       <Agent
-        userName={user.name}
-        userId={user.id}
-        profileImage={user.profileURL}
         interviewId={id}
-        type="interview"
-        questions={interview.questions}
-        feedbackId={feedback?.id}
+        userName={user.name}
       />
-    </>
-  );
-};
 
-export default InterviewDetails;
+    </div>
+  );
+}
