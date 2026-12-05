@@ -5,6 +5,7 @@ import { google } from "@ai-sdk/google";
 import { revalidatePath } from "next/cache";
 
 import { db } from "@/firebase/admin";
+import { getCurrentUser } from "@/lib/actions/auth.action";
 import { feedbackSchema } from "@/constants";
 
 // // Helper to clean invalid trailing commas in JSON strings if needed
@@ -15,31 +16,16 @@ import { feedbackSchema } from "@/constants";
 // ==========================================
 // 1. CREATE INTERVIEW (NEWLY ADDED)
 // ==========================================
-export async function createInterview(params: CreateInterviewParams) {
-  const { userId, role, type, techstack, questions, transcript } = params;
+export async function createInterview(
+  _params: CreateInterviewParams
+) {
+  void _params;
 
-  try {
-    const interviewData = {
-      userId,
-      role: role || "Software Engineer",
-      type: type || "Technical",
-      techstack: techstack || [],
-      questions: questions || [],
-      transcript: transcript || [],
-      finalized: true,
-      createdAt: new Date().toISOString(),
-    };
-
-    const docRef = await db.collection("interviews").add(interviewData);
-
-    // CRITICAL: Tells Next.js to clear cache and render new cards on dashboard
-    revalidatePath("/");
-
-    return { success: true, id: docRef.id };
-  } catch (error) {
-    console.error("Error creating interview:", error);
-    return { success: false, error: (error as Error).message };
-  }
+  return {
+    success: false,
+    id: undefined,
+    error: "Please use the new interview setup page.",
+  };
 }
 
 // ==========================================
@@ -108,14 +94,39 @@ export async function createFeedback(params: CreateFeedbackParams) {
 // ==========================================
 // 3. GET INTERVIEW BY ID
 // ==========================================
-export async function getInterviewById(id: string): Promise<Interview | null> {
+
+export async function getInterviewById(
+  id: string
+): Promise<Interview | null> {
   try {
-    const interview = await db.collection("interviews").doc(id).get();
+    const user = await getCurrentUser();
+
+    if (!user) return null;
+
+    const interview = await db
+      .collection("interviews")
+      .doc(id)
+      .get();
+
     if (!interview.exists) return null;
 
-    return { id: interview.id, ...interview.data() } as Interview;
-  } catch (error) {
-    console.error("Error fetching interview by ID:", error);
+    const data = interview.data();
+
+    if (!data) return null;
+
+    if (
+      data.userId !== user.id &&
+      data.visibility !== "public"
+    ) {
+      return null;
+    }
+
+    return {
+      ...data,
+      id: interview.id,
+    } as Interview;
+  } catch {
+    console.error("Unable to retrieve interview.");
     return null;
   }
 }
@@ -149,23 +160,39 @@ export async function getFeedbackByInterviewId(
 // ==========================================
 // 5. GET LATEST INTERVIEWS (COMMUNITY / DISCOVER)
 // ==========================================
+
 export async function getLatestInterviews(
   params: GetLatestInterviewsParams
 ): Promise<Interview[] | null> {
-  const { userId, limit = 20 } = params;
-
   try {
+    const user = await getCurrentUser();
+
+    if (!user) return [];
+
+    const limit = Math.min(
+      Math.max(params.limit || 20, 1),
+      50
+    );
+
     const interviews = await db
       .collection("interviews")
-      .where("finalized", "==", true)
+      .where("visibility", "==", "public")
       .limit(limit)
       .get();
 
     return interviews.docs
-      .map((doc) => ({ id: doc.id, ...doc.data() } as Interview))
-      .filter((interview) => interview.userId !== userId);
-  } catch (error) {
-    console.error("Error fetching latest interviews:", error);
+      .map(
+        (doc) =>
+          ({
+            ...doc.data(),
+            id: doc.id,
+          }) as Interview
+      )
+      .filter(
+        (interview) => interview.userId !== user.id
+      );
+  } catch {
+    console.error("Unable to retrieve public interviews.");
     return [];
   }
 }
@@ -173,13 +200,18 @@ export async function getLatestInterviews(
 // ==========================================
 // 6. GET INTERVIEWS BY USER ID
 // ==========================================
+
 export async function getInterviewsByUserId(
   userId: string
 ): Promise<Interview[] | null> {
   if (!userId) {
     throw new Error("userId is required to fetch interviews.");
   }
+   const user = await getCurrentUser();
 
+if (!user || user.id !== userId) {
+  return [];
+}
   try {
     // Basic query to avoid mandatory Firestore composite index requirement
     const interviews = await db
