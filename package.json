@@ -11,12 +11,10 @@
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.133",
-    "@daily-co/daily-js": "^0.91.0",
     "@google/genai": "^3.7.0",
     "@hookform/resolvers": "^7.0.12",
     "@radix-ui/react-label": "^2.1.7",
     "@radix-ui/react-slot": "^1.2.3",
-    "@vapi-ai/web": "^2.6.1",
     "ai": "^7.1.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

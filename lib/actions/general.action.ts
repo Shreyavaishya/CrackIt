@@ -1,49 +1,8 @@
+
 "use server";
 
 import { db } from "@/firebase/admin";
 import { getCurrentUser } from "@/lib/actions/auth.action";
-
-
-// // Helper to clean invalid trailing commas in JSON strings if needed
-// function cleanJSON(text: string) {
-//   return text.replace(/,\s*([}\]])/g, "$1");
-// }
-
-// ==========================================
-// 1. CREATE INTERVIEW (NEWLY ADDED)
-// ==========================================
-export async function createInterview(
-  _params: CreateInterviewParams
-) {
-  void _params;
-
-  return {
-    success: false,
-    id: undefined,
-    error: "Please use the new interview setup page.",
-  };
-}
-
-// ==========================================
-// 2. CREATE FEEDBACK
-// ==========================================
-
-// lib/actions/general.action.ts
-export async function createFeedback(
-  _params: CreateFeedbackParams
-) {
-  void _params;
-
-  return {
-    success: false,
-    feedbackId: undefined,
-    error: "Please use the new interview completion flow.",
-  };
-} 
-
-// ==========================================
-// 3. GET INTERVIEW BY ID
-// ==========================================
 
 export async function getInterviewById(
   id: string
@@ -80,11 +39,6 @@ export async function getInterviewById(
     return null;
   }
 }
-
-// ==========================================
-// 4. GET FEEDBACK BY INTERVIEW ID
-// ==========================================
-
 
 export async function getFeedbackByInterviewId(
   params: GetFeedbackByInterviewIdParams
@@ -163,10 +117,6 @@ export async function getFeedbackById(
   }
 }
 
-// ==========================================
-// 5. GET LATEST INTERVIEWS (COMMUNITY / DISCOVER)
-// ==========================================
-
 export async function getLatestInterviews(
   params: GetLatestInterviewsParams
 ): Promise<Interview[] | null> {
@@ -203,41 +153,36 @@ export async function getLatestInterviews(
   }
 }
 
-// ==========================================
-// 6. GET INTERVIEWS BY USER ID
-// ==========================================
-
 export async function getInterviewsByUserId(
   userId: string
 ): Promise<Interview[] | null> {
-  if (!userId) {
-    throw new Error("userId is required to fetch interviews.");
-  }
-   const user = await getCurrentUser();
+  if (!userId) return [];
 
-if (!user || user.id !== userId) {
-  return [];
-}
   try {
-    // Basic query to avoid mandatory Firestore composite index requirement
+    const user = await getCurrentUser();
+
+    if (!user || user.id !== userId) {
+      return [];
+    }
+
     const interviews = await db
       .collection("interviews")
       .where("userId", "==", userId)
       .get();
 
     const result = interviews.docs.map((doc) => ({
-      id: doc.id,
       ...doc.data(),
+      id: doc.id,
     })) as Interview[];
 
-    // Sort in JS runtime to avoid missing index exceptions
     return result.sort((a, b) => {
       const dateA = new Date(a.createdAt || 0).getTime();
       const dateB = new Date(b.createdAt || 0).getTime();
+
       return dateB - dateA;
     });
-  } catch (error) {
-    console.error("Error fetching user interviews:", error);
+  } catch {
+    console.error("Unable to retrieve user interviews.");
     return [];
   }
 }

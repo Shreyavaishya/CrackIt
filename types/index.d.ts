@@ -1,4 +1,4 @@
-
+﻿
 interface Feedback {
   id: string;
   interviewId: string;
@@ -48,28 +48,6 @@ interface Interview {
   status?: "ready";
 }
 
-interface CreateInterviewParams {
-  userId: string;
-  role?: string;
-  type?: string;
-  techstack?: string[];
-  questions?: string[];
-  transcript?: {
-    role: string;
-    content: string;
-  }[];
-}
-
-interface CreateFeedbackParams {
-  interviewId: string;
-  userId: string;
-  transcript: {
-    role: string;
-    content: string;
-  }[];
-  feedbackId?: string;
-}
-
 interface User {
   name: string;
   email: string;
@@ -86,18 +64,6 @@ interface InterviewCardProps {
   type: string;
   techstack: string[];
   createdAt?: string;
-}
-
-interface AgentProps {
-  userName: string;
-  userId?: string;
-  interviewId?: string;
-  feedbackId?: string;
-  type?: "generate" | "interview";
-  profileImage?: string;
-  questions?: string[];
-  role?: string;
-  techstack?: string[];
 }
 
 interface RouteParams {
