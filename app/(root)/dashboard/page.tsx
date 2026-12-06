@@ -1,5 +1,7 @@
+
 import Link from "next/link";
 import Image from "next/image";
+import { redirect } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import InterviewCard from "@/components/InterviewCard";
@@ -13,25 +15,24 @@ import {
 async function Home() {
   const user = await getCurrentUser();
 
-  // debugging with chatgpt
-  if (!user) {
-    // either redirect to sign-in or show guest UI
-    return <p>Please sign in to view your interviews.</p>;
-  }
+  if (!user) redirect("/sign-in");
 
   const [userInterviews, latestInterviews] = await Promise.all([
-    getInterviewsByUserId(user?.id!),
-    getLatestInterviews({ userId: user?.id! }),
+    getInterviewsByUserId(user.id),
+    getLatestInterviews({ userId: user.id }),
   ]);
 
-  const hasPastInterviews = userInterviews?.length! > 0;
-  const hasUpcomingInterviews = latestInterviews?.length! > 0;
+  const hasPastInterviews = (userInterviews?.length ?? 0) > 0;
+  const hasUpcomingInterviews = (latestInterviews?.length ?? 0) > 0;
 
   return (
     <>
       <section className="card-cta">
         <div className="flex flex-col gap-6 max-w-lg">
-          <h2>Get Interview-Ready with AI-Powered Practice & Feedback</h2>
+          <h2>
+            Get Interview-Ready with AI-Powered Practice & Feedback
+          </h2>
+
           <p className="text-lg">
             Practice real interview questions & get instant feedback
           </p>
@@ -43,7 +44,7 @@ async function Home() {
 
         <Image
           src="/robot.png"
-          alt="robo-dude"
+          alt="AI interview assistant"
           width={400}
           height={400}
           className="max-sm:hidden"
@@ -58,7 +59,7 @@ async function Home() {
             userInterviews?.map((interview) => (
               <InterviewCard
                 key={interview.id}
-                userId={user?.id}
+                userId={user.id}
                 id={interview.id}
                 role={interview.role}
                 type={interview.type}
@@ -67,7 +68,7 @@ async function Home() {
               />
             ))
           ) : (
-            <p>You haven&apos;t taken any interviews yet</p>
+            <p>You haven&apos;t taken any interviews yet.</p>
           )}
         </div>
       </section>
@@ -80,7 +81,7 @@ async function Home() {
             latestInterviews?.map((interview) => (
               <InterviewCard
                 key={interview.id}
-                userId={user?.id}
+                userId={user.id}
                 id={interview.id}
                 role={interview.role}
                 type={interview.type}
@@ -89,7 +90,7 @@ async function Home() {
               />
             ))
           ) : (
-            <p>There are no interviews available</p>
+            <p>There are no interviews available.</p>
           )}
         </div>
       </section>
