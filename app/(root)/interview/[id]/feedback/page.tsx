@@ -1,5 +1,4 @@
-
-import dayjs from "dayjs";
+﻿import dayjs from "dayjs";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
@@ -190,7 +189,7 @@ export default async function FeedbackPage({
 
   const interview = await getInterviewById(id);
 
-  if (!interview) redirect("/");
+  if (!interview) redirect("/dashboard");
 
   const feedback =
     attempt !== undefined
@@ -221,7 +220,7 @@ export default async function FeedbackPage({
 
         <div className="flex flex-wrap justify-center gap-3">
           <Link
-            href="/"
+            href="/dashboard"
             className="rounded-xl border border-current/15 px-5 py-3 text-sm"
           >
             Dashboard
@@ -243,7 +242,7 @@ export default async function FeedbackPage({
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-12">
       <Link
-        href="/"
+        href="/dashboard"
         className="flex w-fit items-center gap-2 text-sm opacity-70 transition-opacity hover:opacity-100"
       >
         <ArrowLeft className="size-4" />
@@ -474,7 +473,7 @@ export default async function FeedbackPage({
 
       <div className="flex flex-wrap justify-center gap-3">
         <Link
-          href="/"
+          href="/dashboard"
           className="flex items-center gap-2 rounded-xl border border-current/15 px-5 py-3 text-sm font-medium transition-colors hover:bg-current/5"
         >
           <ArrowLeft className="size-4" />

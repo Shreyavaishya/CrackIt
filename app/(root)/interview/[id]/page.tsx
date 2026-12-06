@@ -1,4 +1,4 @@
-
+﻿
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -20,14 +20,14 @@ export default async function InterviewDetails({
   const interview = await getInterviewById(id);
 
   if (!interview || interview.userId !== user.id) {
-    redirect("/");
+    redirect("/dashboard");
   }
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
 
       <Link
-        href="/"
+        href="/dashboard"
         className="flex w-fit items-center gap-2 text-sm opacity-60 transition-opacity hover:opacity-100"
       >
         <ArrowLeft className="size-4" />
@@ -46,7 +46,7 @@ export default async function InterviewDetails({
           </h1>
 
           <p className="text-sm opacity-60">
-            {interview.level} · {interview.type} interview
+            {interview.level} Â· {interview.type} interview
           </p>
         </div>
 
@@ -77,3 +77,4 @@ export default async function InterviewDetails({
     </div>
   );
 }
+

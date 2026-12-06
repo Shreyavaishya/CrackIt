@@ -446,3 +446,30 @@
     scroll-behavior: auto !important;
   }
 }
+
+
+/* Landing page interview preview */
+
+.preview-wave {
+  transform-origin: center;
+  animation: preview-wave 1.8s ease-in-out infinite;
+}
+
+@keyframes preview-wave {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.55;
+  }
+
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preview-wave {
+    animation: none;
+  }
+}

@@ -534,7 +534,7 @@ export default function Agent({
 
         {!active && !connecting && !generating && (
           <Link
-            href="/"
+            href="/dashboard"
             className="flex items-center gap-2 px-4 py-3 text-sm opacity-70 hover:opacity-100"
           >
             <ArrowLeft className="size-4" />

@@ -1,4 +1,4 @@
-
+﻿
 "use server";
 
 import { generateText, Output } from "ai";
@@ -118,7 +118,7 @@ export async function generateInterview(
         createdAt: new Date().toISOString(),
       });
 
-    revalidatePath("/");
+    revalidatePath("/dashboard");
 
     return {
       success: true,

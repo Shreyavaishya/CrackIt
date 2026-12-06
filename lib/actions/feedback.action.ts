@@ -1,4 +1,4 @@
-
+﻿
 "use server";
 
 import { generateText, Output } from "ai";
@@ -296,7 +296,7 @@ ${feedbackCategories.join(", ")}
 
     await batch.commit();
 
-    revalidatePath("/");
+    revalidatePath("/dashboard");
     revalidatePath(`/interview/${interviewId}`);
     revalidatePath(`/interview/${interviewId}/feedback`);
 

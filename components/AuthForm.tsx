@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import { z } from "zod";
@@ -159,7 +159,7 @@ const AuthForm = ({ type }: { type: FormType }) => {
 
         toast.success("Signed in successfully.");
 
-        router.push("/");
+        router.push("/dashboard");
         router.refresh();
       }
     } catch (error: unknown) {
@@ -295,3 +295,4 @@ const AuthForm = ({ type }: { type: FormType }) => {
 };
 
 export default AuthForm;
+
