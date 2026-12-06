@@ -1,12 +1,8 @@
 "use server";
 
-import { generateObject } from "ai";
-import { google } from "@ai-sdk/google";
-import { revalidatePath } from "next/cache";
-
 import { db } from "@/firebase/admin";
 import { getCurrentUser } from "@/lib/actions/auth.action";
-import { feedbackSchema } from "@/constants";
+
 
 // // Helper to clean invalid trailing commas in JSON strings if needed
 // function cleanJSON(text: string) {
@@ -33,63 +29,17 @@ export async function createInterview(
 // ==========================================
 
 // lib/actions/general.action.ts
+export async function createFeedback(
+  _params: CreateFeedbackParams
+) {
+  void _params;
 
-export async function createFeedback(params: CreateFeedbackParams) {
-  const { interviewId, userId, transcript, feedbackId } = params;
-
-  try {
-    const formattedTranscript = transcript
-      .map((sentence) => `- ${sentence.role}: ${sentence.content}\n`)
-      .join("");
-
-    const { object } = await generateObject({
-      model: google("gemini-2.0-flash-lite"), // 👈 Fast, reliable 2.0 model
-      schema: feedbackSchema,
-      prompt: `
-        You are an AI interviewer analyzing a mock interview. Your task is to evaluate the candidate based on structured categories. Be thorough and detailed in your analysis. Don't be lenient with the candidate. If there are mistakes or areas for improvement, point them out.
-        
-        Transcript:
-        ${formattedTranscript}
-
-        Please score the candidate from 0 to 100 for ALL 5 of these exact categories:
-        1. Communication Skills
-        2. Technical Knowledge
-        3. Problem Solving
-        4. Cultural Fit
-        5. Confidence and Clarity
-      `,
-      system:
-        "You are a professional interviewer analyzing a mock interview. Your task is to evaluate the candidate based on structured categories.",
-    });
-
-    const feedback = {
-      interviewId,
-      userId,
-      totalScore: object.totalScore,
-      categoryScores: object.categoryScores,
-      strengths: object.strengths,
-      areasForImprovement: object.areasForImprovement,
-      finalAssessment: object.finalAssessment,
-      createdAt: new Date().toISOString(),
-    };
-
-    const feedbackRef = feedbackId
-      ? db.collection("feedback").doc(feedbackId)
-      : db.collection("feedback").doc();
-
-    await feedbackRef.set(feedback);
-
-    revalidatePath(`/interview/${interviewId}`);
-    revalidatePath("/");
-
-    return { success: true, feedbackId: feedbackRef.id };
-  } catch (error) {
-    console.error("Error saving feedback:", error);
-    return { success: false, error: (error as Error).message };
-  }
-}
-
-    
+  return {
+    success: false,
+    feedbackId: undefined,
+    error: "Please use the new interview completion flow.",
+  };
+} 
 
 // ==========================================
 // 3. GET INTERVIEW BY ID
@@ -134,25 +84,81 @@ export async function getInterviewById(
 // ==========================================
 // 4. GET FEEDBACK BY INTERVIEW ID
 // ==========================================
+
+
 export async function getFeedbackByInterviewId(
   params: GetFeedbackByInterviewIdParams
 ): Promise<Feedback | null> {
-  const { interviewId, userId } = params;
-
   try {
+    const user = await getCurrentUser();
+
+    if (!user || user.id !== params.userId) {
+      return null;
+    }
+
+    const { interviewId } = params;
+
     const feedback = await db
       .collection("feedback")
       .where("interviewId", "==", interviewId)
-      .where("userId", "==", userId)
-      .limit(1)
+      .where("userId", "==", user.id)
       .get();
 
     if (feedback.empty) return null;
 
-    const feedbackDoc = feedback.docs[0];
-    return { id: feedbackDoc.id, ...feedbackDoc.data() } as Feedback;
-  } catch (error) {
-    console.error("Error fetching feedback:", error);
+    const reports = feedback.docs.map((doc) => ({
+      ...doc.data(),
+      id: doc.id,
+    })) as Feedback[];
+
+    reports.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() -
+        new Date(a.createdAt).getTime()
+    );
+
+    return reports[0] ?? null;
+  } catch {
+    console.error("Unable to retrieve feedback.");
+    return null;
+  }
+}
+
+export async function getFeedbackById(
+  feedbackId: string,
+  interviewId: string
+): Promise<Feedback | null> {
+  try {
+    const user = await getCurrentUser();
+
+    if (!user) return null;
+
+    if (!/^[a-zA-Z0-9_-]{1,256}$/.test(feedbackId)) {
+      return null;
+    }
+
+    const snapshot = await db
+      .collection("feedback")
+      .doc(feedbackId)
+      .get();
+
+    const data = snapshot.data();
+
+    if (
+      !snapshot.exists ||
+      !data ||
+      data.userId !== user.id ||
+      data.interviewId !== interviewId
+    ) {
+      return null;
+    }
+
+    return {
+      ...data,
+      id: snapshot.id,
+    } as Feedback;
+  } catch {
+    console.error("Unable to retrieve feedback report.");
     return null;
   }
 }

@@ -1,15 +1,34 @@
+
 interface Feedback {
   id: string;
   interviewId: string;
+  attemptId?: string;
+  userId?: string;
+
   totalScore: number;
+
   categoryScores: Array<{
     name: string;
     score: number;
     comment: string;
   }>;
+
   strengths: string[];
   areasForImprovement: string[];
   finalAssessment: string;
+
+  questionAnalysis?: Array<{
+    question: string;
+    candidateAnswer: string;
+    score: number;
+    feedback: string;
+    suggestedAnswer: string;
+  }>;
+
+  nextSteps?: string[];
+  durationSeconds?: number;
+  schemaVersion?: number;
+
   createdAt: string;
 }
 
@@ -23,6 +42,10 @@ interface Interview {
   userId: string;
   type: string;
   finalized: boolean;
+
+  duration?: number;
+  visibility?: "private" | "public";
+  status?: "ready";
 }
 
 interface CreateInterviewParams {
@@ -31,13 +54,19 @@ interface CreateInterviewParams {
   type?: string;
   techstack?: string[];
   questions?: string[];
-  transcript?: { role: string; content: string }[];
+  transcript?: {
+    role: string;
+    content: string;
+  }[];
 }
 
 interface CreateFeedbackParams {
   interviewId: string;
   userId: string;
-  transcript: { role: string; content: string }[];
+  transcript: {
+    role: string;
+    content: string;
+  }[];
   feedbackId?: string;
 }
 

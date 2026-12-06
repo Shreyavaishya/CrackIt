@@ -194,11 +194,21 @@ export function useGeminiLive(interviewId: string) {
   );
 
   const stop = useCallback(() => {
-    cleanup();
-    setStatus("ended");
+  if (startedAtRef.current > 0) {
+    setElapsed(
+      Math.floor(
+        (Date.now() - startedAtRef.current) / 1000
+      )
+    );
 
-    return [...transcriptRef.current];
-  }, [cleanup]);
+    startedAtRef.current = 0;
+  }
+
+  cleanup();
+  setStatus("ended");
+
+  return [...transcriptRef.current];
+}, [cleanup]);
 
   const start = useCallback(async () => {
     if (runningRef.current) return;
@@ -210,6 +220,7 @@ export function useGeminiLive(interviewId: string) {
     runningRef.current = true;
     mutedRef.current = false;
     transcriptRef.current = [];
+    startedAtRef.current = 0;
 
     setStatus("connecting");
     setError("");
@@ -426,8 +437,8 @@ export function useGeminiLive(interviewId: string) {
             cleanup();
 
             if (event.code === 1000) {
-              setStatus("ended");
-            } else {
+  stop();
+} else {
               setError(
                 `Voice connection closed (${event.code}).`
               );
@@ -466,6 +477,7 @@ export function useGeminiLive(interviewId: string) {
     cleanup,
     playAudio,
     stopPlayback,
+    stop,
   ]);
 
   const toggleMute = useCallback(() => {
