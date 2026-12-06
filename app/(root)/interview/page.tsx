@@ -1,21 +1,15 @@
-import Agent from "@/components/Agent";
+
+import { redirect } from "next/navigation";
+
+import InterviewSetup from "@/components/InterviewSetup";
 import { getCurrentUser } from "@/lib/actions/auth.action";
 
-const Page = async () => {
+export default async function InterviewPage() {
   const user = await getCurrentUser();
 
-  return (
-    <>
-      <h3>Interview generation</h3>
+  if (!user) {
+    redirect("/sign-in");
+  }
 
-      <Agent
-        userName={user?.name!}
-        userId={user?.id}
-        profileImage={user?.profileURL}
-        type="generate"
-      />
-    </>
-  );
-};
-
-export default Page;
+  return <InterviewSetup />;
+}

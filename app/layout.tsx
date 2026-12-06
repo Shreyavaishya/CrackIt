@@ -1,18 +1,24 @@
+
 import type { Metadata } from "next";
 import { Mona_Sans } from "next/font/google";
-import "./globals.css";
 import { Toaster } from "sonner";
+
+import "./globals.css";
 
 const monaSans = Mona_Sans({
   variable: "--font-mona-sans",
   subsets: ["latin"],
-  weight: ["400", "700"],
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "CrackIt",
-  description: "An AI-Powered platform for mock interviews ",
+  title: {
+    default: "CrackIt — Practice with purpose",
+    template: "%s | CrackIt",
+  },
+  description:
+    "Prepare for your next opportunity with realistic AI-powered mock interviews, personalized feedback, and focused practice.",
+  applicationName: "CrackIt",
 };
 
 export default function RootLayout({
@@ -21,13 +27,25 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en">
       <body
-        className={`${monaSans.variable} antialiased pattern`}
+        className={`${monaSans.variable} font-sans antialiased`}
       >
         {children}
 
-        <Toaster />
+        <Toaster
+          theme="light"
+          position="bottom-right"
+          closeButton
+          toastOptions={{
+            style: {
+              background: "var(--card)",
+              color: "var(--foreground)",
+              border: "1px solid var(--border)",
+              borderRadius: "12px",
+            },
+          }}
+        />
       </body>
     </html>
   );
