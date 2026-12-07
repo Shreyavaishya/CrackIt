@@ -1,59 +1,66 @@
-﻿
-import Link from "next/link";
+﻿import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import {
+  ArrowLeft,
+  Clock3,
+  ListChecks,
+} from "lucide-react";
 
 import Agent from "@/components/Agent";
 
 import { getInterviewById } from "@/lib/actions/general.action";
-import { getCurrentUser } from "@/lib/actions/auth.action";
+import { getWorkspaceUser } from "@/lib/dashboard";
 
 export default async function InterviewDetails({
   params,
 }: RouteParams) {
   const { id } = await params;
 
-  const user = await getCurrentUser();
-
-  if (!user) redirect("/sign-in");
-
+  const user = await getWorkspaceUser();
   const interview = await getInterviewById(id);
 
   if (!interview || interview.userId !== user.id) {
     redirect("/dashboard");
   }
 
-  return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
+  const duration = interview.duration ?? 15;
 
+  return (
+    <section className="mx-auto w-full max-w-6xl space-y-6">
       <Link
         href="/dashboard"
-        className="flex w-fit items-center gap-2 text-sm opacity-60 transition-opacity hover:opacity-100"
+        className="inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
         <ArrowLeft className="size-4" />
         Back to dashboard
       </Link>
 
       <header className="flex flex-wrap items-start justify-between gap-4">
-
-        <div className="space-y-2">
-          <p className="text-xs font-medium uppercase tracking-wider opacity-50">
+        <div className="min-w-0">
+          <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
             Practice session
           </p>
 
-          <h1 className="text-2xl font-semibold">
+          <h1 className="break-words text-3xl font-semibold tracking-tight sm:text-4xl">
             {interview.role}
           </h1>
 
-          <p className="text-sm opacity-60">
-            {interview.level} Â· {interview.type} interview
+          <p className="mt-2 text-sm text-muted-foreground">
+            {interview.level} &middot; {interview.type} interview
           </p>
         </div>
 
-        <span className="rounded-full border border-current/10 px-3 py-1 text-xs">
-          {interview.questions.length} questions
-        </span>
+        <div className="flex flex-wrap gap-2">
+          <span className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+            <Clock3 className="size-4 text-muted-foreground" />
+            {duration} minutes
+          </span>
 
+          <span className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+            <ListChecks className="size-4 text-muted-foreground" />
+            {interview.questions.length} questions
+          </span>
+        </div>
       </header>
 
       {interview.techstack.length > 0 && (
@@ -61,7 +68,7 @@ export default async function InterviewDetails({
           {interview.techstack.map((technology, index) => (
             <span
               key={`${technology}-${index}`}
-              className="rounded-lg border border-current/10 px-3 py-1.5 text-xs opacity-70"
+              className="max-w-full break-all rounded-md border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground"
             >
               {technology}
             </span>
@@ -72,9 +79,8 @@ export default async function InterviewDetails({
       <Agent
         interviewId={id}
         userName={user.name}
+        initialDuration={duration}
       />
-
-    </div>
+    </section>
   );
 }
-

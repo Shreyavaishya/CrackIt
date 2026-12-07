@@ -13,6 +13,10 @@ import {
   ClipboardCheck,
   RefreshCw,
   CheckCircle2,
+  AlertCircle,
+  Headphones,
+  ShieldCheck,
+  Wifi,
 } from "lucide-react";
 
 import Link from "next/link";
@@ -24,6 +28,7 @@ import {
   useState,
 } from "react";
 
+import { Button } from "@/components/ui/button";
 import { useGeminiLive } from "@/hooks/useGeminiLive";
 import { completeInterview } from "@/lib/actions/feedback.action";
 import type { FeedbackRequest } from "@/lib/schemas/feedback";
@@ -34,21 +39,56 @@ type FeedbackStatus =
   | "completed"
   | "error";
 
+const waveHeights = [
+  12, 20, 32, 22, 42, 58, 35, 24,
+  46, 64, 40, 26, 52, 34, 18, 40,
+  56, 30, 18, 10,
+];
+
 function formatTime(seconds: number) {
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
+  const safeSeconds = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainder = safeSeconds % 60;
 
   return `${String(minutes).padStart(2, "0")}:${String(
     remainder
   ).padStart(2, "0")}`;
 }
 
+function Waveform({ speaking }: { speaking: boolean }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex h-20 w-full max-w-64 items-center justify-center gap-1.5"
+    >
+      {waveHeights.map((height, index) => (
+        <span
+          key={index}
+          className={[
+            "w-1.5 rounded-full transition-all duration-300",
+            speaking
+              ? "bg-primary motion-safe:animate-pulse"
+              : "bg-primary/25",
+          ].join(" ")}
+          style={{
+            height: speaking ? height : Math.max(5, height / 6),
+            animationDelay: `${index * 65}ms`,
+            animationDuration: `${600 + (index % 5) * 100}ms`,
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export default function Agent({
   interviewId,
   userName,
+  initialDuration = 15,
 }: {
   interviewId: string;
   userName: string;
+  initialDuration?: number;
 }) {
   const router = useRouter();
 
@@ -63,35 +103,33 @@ export default function Agent({
     start,
     stop,
     toggleMute,
-  } = useGeminiLive(interviewId);
+  } = useGeminiLive(interviewId, initialDuration);
 
   const [feedbackStatus, setFeedbackStatus] =
     useState<FeedbackStatus>("idle");
 
   const [feedbackError, setFeedbackError] = useState("");
-
   const [feedbackId, setFeedbackId] = useState("");
 
   const attemptIdRef = useRef<string | null>(null);
-
   const submittingRef = useRef(false);
-
   const submittedRef = useRef(false);
+  const startingRef = useRef(false);
 
   const requestRef = useRef<FeedbackRequest | null>(null);
 
-  const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
 
   const active = status === "active";
   const connecting = status === "connecting";
   const ended = status === "ended";
-
   const generating = feedbackStatus === "generating";
 
   const answerLength = messages
     .filter((message) => message.role === "user")
     .reduce(
-      (total, message) => total + message.content.trim().length,
+      (total, message) =>
+        total + message.content.trim().length,
       0
     );
 
@@ -101,6 +139,13 @@ export default function Agent({
   const reportUrl = feedbackId
     ? `/interview/${interviewId}/feedback?attempt=${encodeURIComponent(feedbackId)}`
     : "";
+
+  const totalSeconds = duration * 60;
+
+  const progress = Math.min(
+    100,
+    Math.max(0, (elapsed / Math.max(1, totalSeconds)) * 100)
+  );
 
   const generateFeedback = useCallback(async () => {
     if (submittingRef.current || submittedRef.current) {
@@ -171,20 +216,31 @@ export default function Agent({
   ]);
 
   const handleStart = async () => {
-    if (submittingRef.current || active || connecting) {
+    if (
+      startingRef.current ||
+      submittingRef.current ||
+      active ||
+      connecting
+    ) {
       return;
     }
 
-    attemptIdRef.current = crypto.randomUUID();
+    startingRef.current = true;
 
-    submittedRef.current = false;
-    requestRef.current = null;
+    try {
+      attemptIdRef.current = crypto.randomUUID();
 
-    setFeedbackStatus("idle");
-    setFeedbackError("");
-    setFeedbackId("");
+      submittedRef.current = false;
+      requestRef.current = null;
 
-    await start();
+      setFeedbackStatus("idle");
+      setFeedbackError("");
+      setFeedbackId("");
+
+      await start();
+    } finally {
+      startingRef.current = false;
+    }
   };
 
   useEffect(() => {
@@ -209,18 +265,19 @@ export default function Agent({
   ]);
 
   useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView({
-      behavior: "auto",
-      block: "nearest",
-    });
+    const container = transcriptRef.current;
+
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
   }, [messages]);
 
   const statusLabel = generating
-    ? "Generating your feedback"
+    ? "Analyzing interview"
     : feedbackStatus === "completed"
       ? "Feedback ready"
       : connecting
-        ? "Connecting..."
+        ? "Connecting"
         : active
           ? speaking
             ? "Interviewer speaking"
@@ -228,156 +285,458 @@ export default function Agent({
               ? "Microphone muted"
               : "Listening to you"
           : ended
-            ? "Interview completed"
+            ? "Session ended"
             : status === "error"
               ? "Connection interrupted"
               : "Ready to begin";
 
-  return (
-    <section className="mx-auto flex w-full max-w-5xl flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-sm">
-          <span
-            className={`size-2 rounded-full ${
-              active
-                ? "bg-emerald-500"
-                : connecting || generating
-                  ? "animate-pulse bg-amber-500"
-                  : "bg-neutral-500"
-            }`}
-          />
+  const interviewerLabel = active
+    ? speaking
+      ? "Speaking..."
+      : muted
+        ? "Microphone paused"
+        : "Listening to your answer"
+    : connecting
+      ? "Establishing connection..."
+      : ended
+        ? "Session completed"
+        : status === "error"
+          ? "Connection unavailable"
+          : "Waiting to begin";
 
-          <span>{statusLabel}</span>
+  return (
+    <section className="space-y-5">
+      {/* Session status and timer */}
+
+      <div className="rounded-xl border border-border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="status"
+            className="flex items-center gap-2.5"
+          >
+            <span
+              className={[
+                "size-2.5 shrink-0 rounded-full",
+                active
+                  ? "bg-primary"
+                  : connecting || generating
+                    ? "bg-amber-500 motion-safe:animate-pulse"
+                    : status === "error"
+                      ? "bg-destructive"
+                      : "bg-muted-foreground/40",
+              ].join(" ")}
+            />
+
+            <span className="text-sm font-medium">
+              {statusLabel}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 text-sm tabular-nums">
+            <Clock3 className="size-4 text-muted-foreground" />
+
+            <span className="font-semibold">
+              {formatTime(elapsed)}
+            </span>
+
+            <span className="text-muted-foreground">
+              / {formatTime(totalSeconds)}
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 text-sm tabular-nums opacity-70">
-          <Clock3 className="size-4" />
-
-          {formatTime(elapsed)} /{" "}
-          {formatTime(duration * 60)}
+        <div
+          role="progressbar"
+          aria-label="Interview time elapsed"
+          aria-valuemin={0}
+          aria-valuemax={totalSeconds}
+          aria-valuenow={Math.min(elapsed, totalSeconds)}
+          className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted"
+        >
+          <div
+            className="h-full rounded-full bg-primary transition-[width] duration-700 motion-reduce:transition-none"
+            style={{ width: `${progress}%` }}
+          />
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="flex min-h-64 flex-col items-center justify-center gap-4 rounded-2xl border border-current/10 p-8">
-          <div
-            className={`flex size-24 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500 ${
-              speaking ? "animate-pulse" : ""
-            }`}
-          >
-            <AudioLines className="size-10" />
+      {/* Main interview workspace */}
+
+      <div className="grid items-stretch gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col rounded-2xl border border-border bg-card p-3">
+          {/* AI interviewer */}
+
+          <div className="relative flex min-h-72 flex-1 flex-col overflow-hidden rounded-xl bg-primary/5 p-5">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-20 -top-20 size-64 rounded-full border border-primary/10"
+            />
+
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-24 -left-20 size-64 rounded-full border border-primary/10"
+            />
+
+            <div className="relative flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-primary/10 bg-card px-2.5 py-1.5 text-xs font-medium text-primary">
+                <AudioLines className="size-3.5" />
+                AI interviewer
+              </span>
+
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Wifi className="size-3.5" />
+                {active ? "Connected" : "Voice session"}
+              </span>
+            </div>
+
+            <div className="relative flex flex-1 flex-col items-center justify-center py-6 text-center">
+              <div
+                className={[
+                  "flex size-20 items-center justify-center rounded-full bg-primary text-primary-foreground",
+                  "ring-8 ring-primary/10 transition-shadow duration-300",
+                  speaking
+                    ? "shadow-lg shadow-primary/20"
+                    : "",
+                ].join(" ")}
+              >
+                <AudioLines className="size-9" />
+              </div>
+
+              <h2 className="mt-5 text-xl font-semibold tracking-tight">
+                AI Interviewer
+              </h2>
+
+              <Waveform speaking={active && speaking} />
+
+              <p className="text-sm font-medium text-primary">
+                {interviewerLabel}
+              </p>
+            </div>
           </div>
 
-          <div className="text-center">
-            <h3 className="font-semibold">
-              AI Interviewer
-            </h3>
+          {/* Candidate microphone */}
 
-            <p className="mt-1 text-sm opacity-60">
-              {speaking
-                ? "Speaking..."
-                : active
-                  ? "Listening..."
-                  : "Gemini Live"}
-            </p>
+          <div className="mt-3 flex items-center gap-3 rounded-xl border border-border p-4">
+            <div
+              className={[
+                "flex size-12 shrink-0 items-center justify-center rounded-xl",
+                active && !muted
+                  ? "bg-primary/10 text-primary"
+                  : "bg-muted text-muted-foreground",
+              ].join(" ")}
+            >
+              {muted || !active ? (
+                <MicOff className="size-5" />
+              ) : (
+                <Mic className="size-5" />
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <h3 className="truncate text-sm font-semibold">
+                {userName || "Candidate"}
+              </h3>
+
+              <p className="mt-1 text-xs text-muted-foreground">
+                {active
+                  ? muted
+                    ? "Microphone muted"
+                    : "Microphone enabled"
+                  : connecting
+                    ? "Preparing microphone"
+                    : "Microphone off"}
+              </p>
+            </div>
+
+            <span
+              className={[
+                "size-2.5 shrink-0 rounded-full",
+                active && !muted
+                  ? "bg-primary"
+                  : "bg-muted-foreground/40",
+              ].join(" ")}
+            />
           </div>
         </div>
 
-        <div className="flex min-h-64 flex-col items-center justify-center gap-4 rounded-2xl border border-current/10 p-8">
-          <div className="flex size-24 items-center justify-center rounded-full bg-current/5">
-            {muted ? (
-              <MicOff className="size-9 opacity-50" />
+        {/* Live transcript */}
+
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card">
+          <header className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+            <div className="flex items-center gap-3">
+              <div className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                <MessageSquare className="size-4" />
+              </div>
+
+              <div>
+                <h2 className="text-sm font-semibold">
+                  Live transcript
+                </h2>
+
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Your conversation in real time
+                </p>
+              </div>
+            </div>
+
+            {active && (
+              <span className="flex items-center gap-1.5 text-xs font-medium text-primary">
+                <span className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />
+                Live
+              </span>
+            )}
+          </header>
+
+          <div
+            ref={transcriptRef}
+            tabIndex={0}
+            aria-label="Interview conversation"
+            className="h-80 space-y-4 overflow-y-auto overscroll-contain p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring xl:h-[380px]"
+          >
+            {messages.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center px-5 text-center">
+                <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+                  <MessageSquare className="size-6" />
+                </div>
+
+                <h3 className="text-sm font-medium">
+                  No conversation yet
+                </h3>
+
+                <p className="mt-2 max-w-56 text-xs leading-relaxed text-muted-foreground">
+                  Your questions and answers will appear
+                  here when the interview begins.
+                </p>
+              </div>
             ) : (
-              <Mic className="size-9 opacity-70" />
+              messages.map((message, index) => {
+                const isUser = message.role === "user";
+
+                return (
+                  <div
+                    key={index}
+                    className={[
+                      "flex items-start gap-2.5",
+                      isUser ? "flex-row-reverse" : "",
+                    ].join(" ")}
+                  >
+                    <div
+                      className={[
+                        "flex size-7 shrink-0 items-center justify-center rounded-lg",
+                        isUser
+                          ? "bg-muted text-muted-foreground"
+                          : "bg-primary/10 text-primary",
+                      ].join(" ")}
+                    >
+                      {isUser ? (
+                        <Mic className="size-3.5" />
+                      ) : (
+                        <AudioLines className="size-3.5" />
+                      )}
+                    </div>
+
+                    <div
+                      className={[
+                        "min-w-0 max-w-[88%]",
+                        isUser ? "text-right" : "",
+                      ].join(" ")}
+                    >
+                      <p className="mb-1.5 text-xs font-medium text-muted-foreground">
+                        {isUser ? "You" : "Interviewer"}
+                      </p>
+
+                      <div
+                        className={[
+                          "break-words rounded-xl px-3.5 py-3 text-left text-sm leading-relaxed",
+                          isUser
+                            ? "border border-border bg-card"
+                            : "bg-primary/5",
+                        ].join(" ")}
+                      >
+                        {message.content}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
 
-          <div className="text-center">
-            <h3 className="font-semibold">
-              {userName}
-            </h3>
-
-            <p className="mt-1 text-sm opacity-60">
-              {muted ? "Muted" : "Candidate"}
+          <footer className="mt-auto border-t border-border px-5 py-3">
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Live transcription may contain inaccuracies.
             </p>
-          </div>
+          </footer>
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-current/10">
-        <div className="flex items-center gap-2 border-b border-current/10 px-5 py-4">
-          <MessageSquare className="size-4 opacity-60" />
+      {/* Interview controls */}
 
-          <h3 className="text-sm font-medium">
-            Live transcript
-          </h3>
-        </div>
-
-        <div className="flex max-h-96 min-h-40 flex-col gap-4 overflow-y-auto p-5">
-          {messages.length === 0 ? (
-            <p className="py-8 text-center text-sm opacity-50">
-              Your conversation will appear here.
-            </p>
-          ) : (
-            messages.map((message, index) => (
-              <div
-                key={index}
-                className={`rounded-xl p-4 ${
-                  message.role === "user"
-                    ? "bg-current/5"
-                    : "border border-current/10"
-                }`}
+      <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {active ? (
+            <>
+              <Button
+                type="button"
+                variant={muted ? "secondary" : "outline"}
+                onClick={toggleMute}
+                aria-label={
+                  muted
+                    ? "Unmute microphone"
+                    : "Mute microphone"
+                }
+                aria-pressed={muted}
+                className="h-12 gap-2 px-4"
               >
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-60">
-                  {message.role === "user"
-                    ? "You"
-                    : "Interviewer"}
-                </p>
+                {muted ? (
+                  <MicOff className="size-4" />
+                ) : (
+                  <Mic className="size-4" />
+                )}
 
-                <p className="text-sm leading-relaxed">
-                  {message.content}
-                </p>
-              </div>
-            ))
+                {muted ? "Unmute" : "Mute"}
+              </Button>
+
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => stop()}
+                className="h-12 gap-2 px-5"
+              >
+                <PhoneOff className="size-4" />
+                End interview
+              </Button>
+            </>
+          ) : connecting ? (
+            <>
+              <Button disabled className="h-12 gap-2">
+                <Loader2 className="size-4 motion-safe:animate-spin" />
+                Connecting...
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => stop()}
+                className="h-12"
+              >
+                Cancel
+              </Button>
+            </>
+          ) : generating ? (
+            <Button disabled className="h-12 gap-2">
+              <Loader2 className="size-4 motion-safe:animate-spin" />
+              Analyzing interview...
+            </Button>
+          ) : feedbackStatus === "completed" ? (
+            <Button asChild className="h-12 gap-2">
+              <Link href={reportUrl}>
+                <ClipboardCheck className="size-4" />
+                View performance report
+              </Link>
+            </Button>
+          ) : feedbackStatus === "error" ? (
+            <Button
+              type="button"
+              onClick={() => void generateFeedback()}
+              className="h-12 gap-2"
+            >
+              <RefreshCw className="size-4" />
+              Retry feedback
+            </Button>
+          ) : status === "error" && canGenerate ? (
+            <Button
+              type="button"
+              onClick={() => void generateFeedback()}
+              className="h-12 gap-2"
+            >
+              <ClipboardCheck className="size-4" />
+              Generate partial feedback
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              onClick={() => void handleStart()}
+              className="h-12 gap-2 px-6"
+            >
+              <Mic className="size-4" />
+
+              {ended
+                ? "Start new session"
+                : status === "error"
+                  ? "Try again"
+                  : "Start interview"}
+            </Button>
           )}
 
-          <div ref={transcriptEndRef} />
+          {!active && !connecting && !generating && (
+            <Button asChild variant="ghost" className="h-12">
+              <Link href="/dashboard">
+                <ArrowLeft className="size-4" />
+                Dashboard
+              </Link>
+            </Button>
+          )}
         </div>
+
+        <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
+          {active
+            ? "Speak naturally. You can mute your microphone or end the interview at any time."
+            : connecting
+              ? "Allow microphone access when prompted by your browser."
+              : generating
+                ? "Please keep this page open while your report is prepared."
+                : "Your microphone is only enabled during interview setup and the live session."}
+        </p>
       </div>
+
+      {/* Connection errors */}
 
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400"
+          className="flex items-start gap-3 rounded-xl border border-destructive/20 bg-destructive/5 p-4"
         >
-          {error}
+          <AlertCircle className="mt-0.5 size-5 shrink-0 text-destructive" />
+
+          <div>
+            <h3 className="text-sm font-semibold text-destructive">
+              Connection issue
+            </h3>
+
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+              {error}
+            </p>
+          </div>
         </div>
       )}
+
+      {/* Feedback generation */}
 
       {generating && (
         <div
           role="status"
-          aria-live="polite"
-          className="flex flex-col items-center gap-4 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-8 text-center"
+          className="rounded-2xl border border-primary/15 bg-primary/5 p-6 text-center sm:p-8"
         >
-          <div className="flex size-14 items-center justify-center rounded-full bg-emerald-500/10">
-            <Loader2 className="size-6 animate-spin text-emerald-500" />
+          <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+            <Loader2 className="size-6 motion-safe:animate-spin" />
           </div>
 
-          <div className="space-y-2">
-            <h3 className="text-lg font-semibold">
-              Preparing your performance report
-            </h3>
+          <h3 className="mt-4 text-lg font-semibold">
+            Preparing your performance report
+          </h3>
 
-            <p className="max-w-md text-sm opacity-70">
-              We are saving your interview and analyzing
-              your answers, strengths and areas for improvement.
-              This may take a minute or two.
-            </p>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
+            We are analyzing your answers, communication,
+            strengths and areas for improvement.
+          </p>
+
+          <div className="mx-auto mt-5 h-1.5 max-w-56 overflow-hidden rounded-full bg-primary/10">
+            <div className="h-full w-full rounded-full bg-primary/60 motion-safe:animate-pulse" />
           </div>
 
-          <p className="text-xs opacity-50">
-            Please keep this page open.
+          <p className="mt-3 text-xs text-muted-foreground">
+            This may take a minute or two.
           </p>
         </div>
       )}
@@ -385,54 +744,42 @@ export default function Agent({
       {feedbackStatus === "error" && (
         <div
           role="alert"
-          className="space-y-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-5"
+          className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-5"
         >
-          <h3 className="font-semibold">
-            Feedback could not be generated
-          </h3>
+          <div className="flex items-start gap-3">
+            <AlertCircle className="mt-0.5 size-5 shrink-0 text-amber-700" />
 
-          <p className="text-sm opacity-80">
-            {feedbackError}
-          </p>
+            <div>
+              <h3 className="text-sm font-semibold">
+                Feedback could not be generated
+              </h3>
 
-          <p className="text-xs opacity-60">
-            Your conversation is still available on this page.
-            You can retry without repeating the interview.
-          </p>
+              <p className="mt-2 text-sm text-muted-foreground">
+                {feedbackError}
+              </p>
 
-          <button
-            type="button"
-            onClick={() => void generateFeedback()}
-            className="flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-800"
-          >
-            <RefreshCw className="size-4" />
-            Retry feedback
-          </button>
+              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                Your conversation is still available on
+                this page. Use Retry feedback without
+                repeating the interview.
+              </p>
+            </div>
+          </div>
         </div>
       )}
 
       {feedbackStatus === "completed" && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-5">
-          <div className="flex items-center gap-3">
-            <CheckCircle2 className="size-5 text-emerald-500" />
+        <div className="flex items-center gap-3 rounded-xl border border-primary/15 bg-primary/5 p-5">
+          <CheckCircle2 className="size-5 shrink-0 text-primary" />
 
-            <span className="text-sm font-medium">
-              Your performance report is ready.
-            </span>
-          </div>
-
-          <Link
-            href={reportUrl}
-            className="flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm text-white"
-          >
-            <ClipboardCheck className="size-4" />
-            View report
-          </Link>
+          <p className="text-sm font-medium">
+            Your performance report is ready.
+          </p>
         </div>
       )}
 
       {ended && !canGenerate && (
-        <div className="rounded-xl border border-current/10 p-4 text-sm opacity-70">
+        <div className="rounded-xl border border-border bg-card p-4 text-sm leading-relaxed text-muted-foreground">
           This session does not contain enough conversation
           to generate meaningful feedback. Start a new
           interview and answer at least one question.
@@ -442,106 +789,66 @@ export default function Agent({
       {status === "error" &&
         canGenerate &&
         feedbackStatus === "idle" && (
-          <div className="space-y-3 rounded-xl border border-current/10 p-5">
-            <p className="text-sm">
-              Your connection ended unexpectedly.
-              You can still request feedback for the
-              conversation captured so far.
-            </p>
+          <div className="rounded-xl border border-border bg-card p-5">
+            <h3 className="text-sm font-semibold">
+              Your conversation is still available
+            </h3>
 
-            <button
-              type="button"
-              onClick={() => void generateFeedback()}
-              className="flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm text-white"
-            >
-              <ClipboardCheck className="size-4" />
-              Generate partial feedback
-            </button>
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+              Your connection ended unexpectedly. You can
+              generate partial feedback using the answers
+              captured so far.
+            </p>
           </div>
         )}
 
-      <div className="flex flex-wrap items-center justify-center gap-3 py-3">
-        {active ? (
-          <>
-            <button
-              type="button"
-              onClick={toggleMute}
-              aria-label={
-                muted
-                  ? "Unmute microphone"
-                  : "Mute microphone"
-              }
-              aria-pressed={muted}
-              className="flex size-12 items-center justify-center rounded-full border border-current/15 transition-colors hover:bg-current/5"
-            >
-              {muted ? (
-                <MicOff className="size-5" />
-              ) : (
-                <Mic className="size-5" />
-              )}
-            </button>
+      {/* Preparation guidance */}
 
-            <button
-              type="button"
-              onClick={() => stop()}
-              className="flex items-center gap-2 rounded-xl bg-red-600 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-red-700"
-            >
-              <PhoneOff className="size-4" />
-              End interview
-            </button>
-          </>
-        ) : connecting ? (
-          <>
-            <button
-              disabled
-              className="flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm text-white opacity-70"
-            >
-              <Loader2 className="size-4 animate-spin" />
-              Connecting...
-            </button>
+      {status === "idle" && (
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[
+            {
+              icon: Headphones,
+              title: "Find a quiet space",
+              description:
+                "Use headphones for a clearer conversation.",
+            },
+            {
+              icon: Mic,
+              title: "Speak naturally",
+              description:
+                "Answer as you would in a real interview.",
+            },
+            {
+              icon: ShieldCheck,
+              title: "Private practice",
+              description:
+                "Your interview belongs to your account.",
+            },
+          ].map((item) => {
+            const Icon = item.icon;
 
-            <button
-              type="button"
-              onClick={() => stop()}
-              className="rounded-xl border border-current/15 px-5 py-3 text-sm"
-            >
-              Cancel
-            </button>
-          </>
-        ) : generating ? (
-          <button
-            disabled
-            className="flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm text-white opacity-70"
-          >
-            <Loader2 className="size-4 animate-spin" />
-            Analyzing interview...
-          </button>
-        ) : feedbackStatus === "error" ? null : (
-          <button
-            type="button"
-            onClick={() => void handleStart()}
-            className="flex items-center gap-2 rounded-xl bg-emerald-700 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-emerald-800"
-          >
-            <Mic className="size-4" />
+            return (
+              <div
+                key={item.title}
+                className="flex items-start gap-3 rounded-xl border border-border bg-card p-4"
+              >
+                <Icon className="mt-0.5 size-5 shrink-0 text-primary" />
 
-            {ended
-              ? "Start new session"
-              : status === "error"
-                ? "Try again"
-                : "Start interview"}
-          </button>
-        )}
+                <div>
+                  <h3 className="text-sm font-medium">
+                    {item.title}
+                  </h3>
 
-        {!active && !connecting && !generating && (
-          <Link
-            href="/dashboard"
-            className="flex items-center gap-2 px-4 py-3 text-sm opacity-70 hover:opacity-100"
-          >
-            <ArrowLeft className="size-4" />
-            Dashboard
-          </Link>
-        )}
-      </div>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    {item.description}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

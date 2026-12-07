@@ -26,13 +26,13 @@ export interface TranscriptMessage {
   content: string;
 }
 
-export function useGeminiLive(interviewId: string) {
+export function useGeminiLive(interviewId: string, initialDuration = 15) {
   const [status, setStatus] = useState<LiveStatus>("idle");
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [elapsed, setElapsed] = useState(0);
-  const [duration, setDuration] = useState(15);
+  const [duration, setDuration] = useState(initialDuration);
 
   const [messages, setMessages] = useState<
     TranscriptMessage[]
