@@ -1,101 +1,252 @@
 
 import Link from "next/link";
-import Image from "next/image";
-import { redirect } from "next/navigation";
+import {
+  ArrowUpRight,
+  AudioLines,
+  ClipboardCheck,
+  Target,
+  Clock3,
+  Plus,
+  Mic,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import InterviewCard from "@/components/InterviewCard";
+import { getDashboardData } from "@/lib/dashboard";
 
-import { getCurrentUser } from "@/lib/actions/auth.action";
-import {
-  getInterviewsByUserId,
-  getLatestInterviews,
-} from "@/lib/actions/general.action";
+function formatPracticeTime(seconds: number) {
+  if (seconds === 0) return "0 min";
+  if (seconds < 60) return "< 1 min";
 
-async function Home() {
-  const user = await getCurrentUser();
+  const minutes = Math.floor(seconds / 60);
 
-  if (!user) redirect("/sign-in");
+  if (minutes < 60) {
+    return `${minutes} min`;
+  }
 
-  const [userInterviews, latestInterviews] = await Promise.all([
-    getInterviewsByUserId(user.id),
-    getLatestInterviews({ userId: user.id }),
-  ]);
+  const hours = Math.floor(minutes / 60);
+  const remaining = minutes % 60;
 
-  const hasPastInterviews = (userInterviews?.length ?? 0) > 0;
-  const hasUpcomingInterviews = (latestInterviews?.length ?? 0) > 0;
+  return remaining
+    ? `${hours}h ${remaining}m`
+    : `${hours}h`;
+}
+
+const waveform = [
+  12, 24, 40, 28, 56, 72, 38, 24,
+  62, 88, 48, 32, 70, 96, 56, 38,
+  80, 58, 32, 46, 66, 42, 26, 14,
+];
+
+export default async function DashboardPage() {
+  const { user, interviews, stats } =
+    await getDashboardData();
+
+  const firstName =
+    user.name.trim().split(/\s+/)[0] || "Candidate";
+
+  const statistics = [
+    {
+      label: "Completed sessions",
+      value: String(stats.completedAttempts),
+      description: "Interviews with feedback",
+      icon: ClipboardCheck,
+    },
+    {
+      label: "Average score",
+      value:
+        stats.averageScore !== null
+          ? `${stats.averageScore}%`
+          : "—",
+      description:
+        stats.averageScore !== null
+          ? "Across scored attempts"
+          : "Complete your first interview",
+      icon: Target,
+    },
+    {
+      label: "Practice time",
+      value: stats.hasPracticeTime
+        ? formatPracticeTime(stats.practiceSeconds)
+        : "—",
+      description: "Recorded session duration",
+      icon: Clock3,
+    },
+  ];
 
   return (
-    <>
-      <section className="card-cta">
-        <div className="flex flex-col gap-6 max-w-lg">
-          <h2>
-            Get Interview-Ready with AI-Powered Practice & Feedback
+    <div className="space-y-8">
+
+      {/* Page header */}
+      <header className="animate-enter">
+        <p className="text-xs font-medium text-muted-foreground">
+          Workspace / Overview
+        </p>
+
+        <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-4xl">
+              Welcome back, {firstName}.
+            </h1>
+
+            <p className="mt-2 text-sm text-muted-foreground sm:text-base">
+              Every practice session is a step forward.
+            </p>
+          </div>
+
+          <Button variant="outline" asChild>
+            <Link href="/interview">
+              <Plus className="size-4" />
+              New interview
+            </Link>
+          </Button>
+        </div>
+      </header>
+
+      {/* Main action */}
+      <section className="relative overflow-hidden rounded-2xl bg-primary p-6 text-primary-foreground sm:p-9">
+
+        <div className="relative z-10 max-w-lg">
+          <div className="mb-4 flex items-center gap-2 text-xs font-medium text-white/80">
+            <AudioLines className="size-4" />
+            Your practice space
+          </div>
+
+          <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+            Ready for your next interview?
           </h2>
 
-          <p className="text-lg">
-            Practice real interview questions & get instant feedback
+          <p className="mt-3 max-w-sm text-sm leading-relaxed text-white/80">
+            Create a personalized practice session
+            and prepare for your next opportunity.
           </p>
 
-          <Button asChild className="btn-primary max-sm:w-full">
-            <Link href="/interview">Start an Interview</Link>
+          <Button
+            asChild
+            size="lg"
+            className="mt-6 bg-white text-primary hover:bg-white/90"
+          >
+            <Link href="/interview">
+              Start interview
+              <ArrowUpRight className="size-4" />
+            </Link>
           </Button>
         </div>
 
-        <Image
-          src="/robot.png"
-          alt="AI interview assistant"
-          width={400}
-          height={400}
-          className="max-sm:hidden"
-        />
+        <div
+          aria-hidden="true"
+          className="absolute bottom-0 right-8 top-0 hidden items-center gap-1.5 opacity-60 xl:flex"
+        >
+          {waveform.map((height, index) => (
+            <span
+              key={index}
+              className="w-1.5 rounded-full bg-white/70"
+              style={{ height: `${height}px` }}
+            />
+          ))}
+        </div>
+
       </section>
 
-      <section className="flex flex-col gap-6 mt-8">
-        <h2>Your Interviews</h2>
+      {/* Actual user statistics */}
+      <section
+        aria-label="Practice statistics"
+        className="grid gap-4 sm:grid-cols-3"
+      >
+        {statistics.map((stat) => (
+          <article
+            key={stat.label}
+            className="rounded-xl border border-border bg-card p-5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium text-muted-foreground">
+                {stat.label}
+              </p>
 
-        <div className="interviews-section">
-          {hasPastInterviews ? (
-            userInterviews?.map((interview) => (
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
+                <stat.icon
+                  className="size-[18px]"
+                  strokeWidth={1.8}
+                />
+              </div>
+            </div>
+
+            <p className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">
+              {stat.value}
+            </p>
+
+            <p className="mt-2 text-xs text-muted-foreground">
+              {stat.description}
+            </p>
+          </article>
+        ))}
+      </section>
+
+      {/* Interview library */}
+      <section className="space-y-5">
+        <div className="flex items-end justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
+              Your interviews
+            </h2>
+
+            <p className="mt-1 text-sm text-muted-foreground">
+              Continue practicing or review your feedback.
+            </p>
+          </div>
+
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {stats.totalInterviews}{" "}
+            {stats.totalInterviews === 1
+              ? "interview"
+              : "interviews"}
+          </span>
+        </div>
+
+        {interviews.length > 0 ? (
+          <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+            {interviews.map(({ interview, feedback }) => (
               <InterviewCard
                 key={interview.id}
-                userId={user.id}
-                id={interview.id}
-                role={interview.role}
-                type={interview.type}
-                techstack={interview.techstack}
-                createdAt={interview.createdAt}
+                interview={interview}
+                feedback={feedback}
               />
-            ))
-          ) : (
-            <p>You haven&apos;t taken any interviews yet.</p>
-          )}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center rounded-xl border border-dashed border-border bg-card px-6 py-14 text-center">
+
+            <div className="flex size-14 items-center justify-center rounded-2xl bg-secondary text-primary">
+              <Mic className="size-6" strokeWidth={1.7} />
+            </div>
+
+            <h3 className="mt-5 text-lg font-semibold">
+              Your practice journey starts here.
+            </h3>
+
+            <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">
+              Create your first personalized interview
+              to start building confidence and tracking
+              your progress.
+            </p>
+
+            <Button asChild className="mt-6">
+              <Link href="/interview">
+                Create your first interview
+                <ArrowUpRight className="size-4" />
+              </Link>
+            </Button>
+
+          </div>
+        )}
       </section>
 
-      <section className="flex flex-col gap-6 mt-8">
-        <h2>Take Interviews</h2>
+      <footer className="border-t border-border py-5">
+        <p className="text-xs text-muted-foreground">
+          Practice at your own pace. Progress takes time.
+        </p>
+      </footer>
 
-        <div className="interviews-section">
-          {hasUpcomingInterviews ? (
-            latestInterviews?.map((interview) => (
-              <InterviewCard
-                key={interview.id}
-                userId={user.id}
-                id={interview.id}
-                role={interview.role}
-                type={interview.type}
-                techstack={interview.techstack}
-                createdAt={interview.createdAt}
-              />
-            ))
-          ) : (
-            <p>There are no interviews available.</p>
-          )}
-        </div>
-      </section>
-    </>
+    </div>
   );
 }
-
-export default Home;

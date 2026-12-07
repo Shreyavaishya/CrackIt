@@ -1,28 +1,30 @@
 
 import type { ReactNode } from "react";
-import { redirect } from "next/navigation";
 
-import Brand from "@/components/Brand";
-import { isAuthenticated } from "@/lib/actions/auth.action";
+import WorkspaceSidebar from "@/components/WorkspaceSidebar";
+import { getWorkspaceUser } from "@/lib/dashboard";
 
 export default async function WorkspaceLayout({
   children,
 }: {
   children: ReactNode;
 }) {
-  const authenticated = await isAuthenticated();
-
-  if (!authenticated) {
-    redirect("/sign-in");
-  }
+  const user = await getWorkspaceUser();
 
   return (
-    <div className="root-layout">
-      <nav className="flex items-center justify-between">
-        <Brand href="/dashboard" />
-      </nav>
+    <div className="min-h-dvh bg-background lg:flex">
+      <WorkspaceSidebar
+        user={{
+          name: user.name,
+          email: user.email,
+        }}
+      />
 
-      {children}
+      <div className="min-w-0 flex-1">
+        <main className="mx-auto w-full max-w-[1440px] px-5 py-7 sm:px-8 lg:px-10 lg:py-9">
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

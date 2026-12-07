@@ -1,166 +1,184 @@
 
-import dayjs from "dayjs";
 import Link from "next/link";
-import Image from "next/image";
+import dayjs from "dayjs";
+import {
+  Code2,
+  MessageSquare,
+  Layers3,
+  CalendarDays,
+  Clock3,
+  ArrowUpRight,
+  RotateCcw,
+} from "lucide-react";
 
-import DisplayTechIcons from "./DisplayTechIcons";
-import { Button } from "./ui/button";
+import { Button } from "@/components/ui/button";
 
-import { cn, getRandomInterviewCover } from "@/lib/utils";
-import { getFeedbackByInterviewId } from "@/lib/actions/general.action";
+interface InterviewCardProps {
+  interview: Interview;
+  feedback: Feedback | null;
+}
 
-const InterviewCard = async ({
-  id,
-  userId,
-  role,
-  type,
-  techstack,
-  createdAt,
-}: InterviewCardProps) => {
-  // Fetch feedback for the current user.
-  let feedback: Feedback | null = null;
-
-  if (userId && id) {
-    try {
-      feedback = await getFeedbackByInterviewId({
-        interviewId: id,
-        userId,
-        id,
-      });
-    } catch {
-      feedback = null;
-    }
-  }
-
-  // Safely handle ISO dates and Firestore timestamps.
-  const rawDate: unknown =
-    feedback?.createdAt ?? createdAt;
-
-  let parsedDate: Date | string | number | null = null;
-
-  if (
-    rawDate instanceof Date ||
-    typeof rawDate === "string" ||
-    typeof rawDate === "number"
-  ) {
-    parsedDate = rawDate;
-  } else if (
-    rawDate &&
-    typeof rawDate === "object" &&
-    "toDate" in rawDate &&
-    typeof rawDate.toDate === "function"
-  ) {
-    const convertedDate = rawDate.toDate();
-
-    if (convertedDate instanceof Date) {
-      parsedDate = convertedDate;
-    }
-  }
-
-  const formattedDate =
-    parsedDate !== null && dayjs(parsedDate).isValid()
-      ? dayjs(parsedDate).format("MMM D, YYYY")
-      : "Date unavailable";
-
-  // Normalize interview type.
-  const normalizedType = /mix/i.test(type)
+export default function InterviewCard({
+  interview,
+  feedback,
+}: InterviewCardProps) {
+  const normalizedType = /mix/i.test(interview.type)
     ? "Mixed"
-    : type;
+    : interview.type;
 
-  const badgeColor =
-    {
-      Behavioral: "bg-light-400",
-      Mixed: "bg-light-600",
-      Technical: "bg-light-800",
-    }[normalizedType] || "bg-light-600";
+  const Icon =
+    normalizedType === "Technical"
+      ? Code2
+      : normalizedType === "Behavioral"
+        ? MessageSquare
+        : Layers3;
+
+  const date = dayjs(
+    feedback?.createdAt ?? interview.createdAt
+  );
+
+  const formattedDate = date.isValid()
+    ? date.format("MMM D, YYYY")
+    : "Date unavailable";
+
+  const technologies = Array.isArray(interview.techstack)
+    ? interview.techstack
+    : [];
+
+  const score =
+    typeof feedback?.totalScore === "number" &&
+    Number.isFinite(feedback.totalScore)
+      ? Math.max(0, Math.min(100, feedback.totalScore))
+      : null;
+
+  const reportUrl = feedback
+    ? `/interview/${interview.id}/feedback?attempt=${encodeURIComponent(feedback.id)}`
+    : null;
 
   return (
-    <div className="card-border w-[360px] max-sm:w-full min-h-96">
-      <div className="card-interview">
-        <div>
-          {/* Interview type badge */}
-          <div
-            className={cn(
-              "absolute top-0 right-0 w-fit px-4 py-2 rounded-bl-lg",
-              badgeColor
-            )}
-          >
-            <p className="badge-text">
-              {normalizedType}
-            </p>
-          </div>
+    <article className="flex min-w-0 flex-col rounded-xl border border-border bg-card p-5 transition-[border-color,box-shadow] duration-200 hover:border-primary/30 hover:shadow-sm">
 
-          {/* Interview cover */}
-          <Image
-            src={getRandomInterviewCover()}
-            alt={`${role} interview`}
-            width={90}
-            height={90}
-            className="rounded-full object-cover size-[90px]"
-          />
-
-          {/* Interview role */}
-          <h3 className="mt-5 capitalize">
-            {role} Interview
-          </h3>
-
-          {/* Interview date and score */}
-          <div className="flex flex-row gap-5 mt-3">
-            <div className="flex flex-row gap-2 items-center">
-              <Image
-                src="/calendar.svg"
-                width={22}
-                height={22}
-                alt="Calendar"
-              />
-
-              <p>{formattedDate}</p>
-            </div>
-
-            <div className="flex flex-row gap-2 items-center">
-              <Image
-                src="/star.svg"
-                width={22}
-                height={22}
-                alt="Interview score"
-              />
-
-              <p>
-                {feedback?.totalScore != null
-                  ? `${feedback.totalScore}/100`
-                  : "Not scored"}
-              </p>
-            </div>
-          </div>
-
-          {/* Feedback summary */}
-          <p className="line-clamp-2 mt-5">
-            {feedback?.finalAssessment ||
-              "You haven't taken this interview yet. Take it now to improve your skills."}
-          </p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex size-11 items-center justify-center rounded-xl bg-secondary text-primary">
+          <Icon className="size-5" strokeWidth={1.8} />
         </div>
 
-        {/* Technologies and interview action */}
-        <div className="flex flex-row justify-between items-center gap-3">
-          <DisplayTechIcons techStack={techstack} />
+        <span className="rounded-full bg-secondary px-2.5 py-1 text-[11px] font-medium text-primary">
+          {feedback ? "Completed" : "Ready to practice"}
+        </span>
+      </div>
 
-          <Button className="btn-primary" asChild>
-            <Link
-              href={
-                feedback
-                  ? `/interview/${id}/feedback`
-                  : `/interview/${id}`
-              }
+      <h3 className="mt-5 break-words text-lg font-semibold tracking-tight">
+        {interview.role}
+      </h3>
+
+      <p className="mt-1 text-xs text-muted-foreground">
+        {[normalizedType, interview.level]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+
+      <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1.5">
+          <CalendarDays className="size-3.5" />
+          {formattedDate}
+        </span>
+
+        {interview.duration && (
+          <span className="flex items-center gap-1.5">
+            <Clock3 className="size-3.5" />
+            {interview.duration} min
+          </span>
+        )}
+      </div>
+
+      {technologies.length > 0 && (
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {technologies.slice(0, 3).map((tech, index) => (
+            <span
+              key={`${tech}-${index}`}
+              className="max-w-full truncate rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground"
             >
-              {feedback
-                ? "Check Feedback"
-                : "View Interview"}
+              {tech}
+            </span>
+          ))}
+
+          {technologies.length > 3 && (
+            <span className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground">
+              +{technologies.length - 3}
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="mt-5 flex-1">
+        {score !== null ? (
+          <div className="rounded-lg bg-background p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-muted-foreground">
+                Latest score
+              </span>
+
+              <span className="text-sm font-semibold text-primary">
+                {score}/100
+              </span>
+            </div>
+
+            <div
+              role="progressbar"
+              aria-label="Latest interview score"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={score}
+              className="mt-3 h-1.5 overflow-hidden rounded-full bg-secondary"
+            >
+              <div
+                className="h-full rounded-full bg-primary"
+                style={{ width: `${score}%` }}
+              />
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Your personalized interview is ready.
+            Complete a session to receive feedback.
+          </p>
+        )}
+      </div>
+
+      <div className="mt-5 flex items-center gap-2 border-t border-border pt-4">
+        <Button
+          asChild
+          variant={feedback ? "outline" : "default"}
+          className="min-w-0 flex-1"
+        >
+          <Link
+            href={
+              reportUrl ?? `/interview/${interview.id}`
+            }
+          >
+            {feedback ? "View feedback" : "Start interview"}
+            <ArrowUpRight className="size-4" />
+          </Link>
+        </Button>
+
+        {feedback && (
+          <Button
+            variant="outline"
+            size="icon"
+            asChild
+          >
+            <Link
+              href={`/interview/${interview.id}`}
+              aria-label={`Retake ${interview.role} interview`}
+              title="Retake interview"
+            >
+              <RotateCcw className="size-4" />
             </Link>
           </Button>
-        </div>
+        )}
       </div>
-    </div>
-  );
-};
 
-export default InterviewCard;
+    </article>
+  );
+}

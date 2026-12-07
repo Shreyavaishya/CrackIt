@@ -3,12 +3,16 @@
 
 import { z } from "zod";
 import Link from "next/link";
-import Image from "next/image";
 import { toast } from "sonner";
 import { FirebaseError } from "firebase/app";
 import { useForm } from "react-hook-form";
 import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
+import {
+  ArrowRight,
+  Loader2,
+  ShieldCheck,
+} from "lucide-react";
 
 import { auth } from "@/firebase/client";
 
@@ -55,7 +59,11 @@ const authFormSchema = (type: FormType) => {
   });
 };
 
-const AuthForm = ({ type }: { type: FormType }) => {
+export default function AuthForm({
+  type,
+}: {
+  type: FormType;
+}) {
   const router = useRouter();
 
   const isSignIn = type === "sign-in";
@@ -71,6 +79,8 @@ const AuthForm = ({ type }: { type: FormType }) => {
     },
   });
 
+  const isSubmitting = form.formState.isSubmitting;
+
   const onSubmit = async (
     data: z.infer<typeof formSchema>
   ) => {
@@ -83,7 +93,6 @@ const AuthForm = ({ type }: { type: FormType }) => {
           return;
         }
 
-        // Create the Firebase authentication account.
         const userCredential =
           await createUserWithEmailAndPassword(
             auth,
@@ -94,7 +103,6 @@ const AuthForm = ({ type }: { type: FormType }) => {
         const idToken =
           await userCredential.user.getIdToken();
 
-        // Create the verified Firestore user profile.
         const result = await signUp({
           uid: userCredential.user.uid,
           name: name.trim(),
@@ -103,7 +111,9 @@ const AuthForm = ({ type }: { type: FormType }) => {
         });
 
         if (!result.success) {
-          await firebaseSignOut(auth).catch(() => undefined);
+          await firebaseSignOut(auth).catch(
+            () => undefined
+          );
 
           toast.error(
             result.message || "Unable to create your profile."
@@ -120,10 +130,10 @@ const AuthForm = ({ type }: { type: FormType }) => {
 
         router.push("/sign-in");
         router.refresh();
+
       } else {
         const { email, password } = data;
 
-        // Authenticate with Firebase.
         const userCredential =
           await signInWithEmailAndPassword(
             auth,
@@ -135,20 +145,23 @@ const AuthForm = ({ type }: { type: FormType }) => {
           await userCredential.user.getIdToken();
 
         if (!idToken) {
-          await firebaseSignOut(auth).catch(() => undefined);
+          await firebaseSignOut(auth).catch(
+            () => undefined
+          );
 
           toast.error("Sign in failed. Please try again.");
           return;
         }
 
-        // Establish the secure server session.
         const result = await signIn({
           email,
           idToken,
         });
 
         if (!result.success) {
-          await firebaseSignOut(auth).catch(() => undefined);
+          await firebaseSignOut(auth).catch(
+            () => undefined
+          );
 
           toast.error(
             result.message || "Unable to sign in."
@@ -162,6 +175,7 @@ const AuthForm = ({ type }: { type: FormType }) => {
         router.push("/dashboard");
         router.refresh();
       }
+
     } catch (error: unknown) {
       if (error instanceof FirebaseError) {
         switch (error.code) {
@@ -213,86 +227,128 @@ const AuthForm = ({ type }: { type: FormType }) => {
   };
 
   return (
-    <div className="card-border lg:min-w-[566px]">
-      <div className="flex flex-col gap-6 card py-14 px-10">
-        {/* Branding */}
-        <div className="flex flex-row gap-2 justify-center items-center">
-          <Image
-            src="/logo.png"
-            alt="CrackIt logo"
-            height={34}
-            width={43}
-            className="h-[34px] w-auto object-contain"
-          />
+    <div className="w-full">
 
-          <h2 className="text-primary-100">
-            CrackIt
-          </h2>
-        </div>
+      {/* Heading */}
+      <div className="mb-9">
+        <p className="mb-3 text-xs font-semibold uppercase tracking-[0.15em] text-primary">
+          {isSignIn ? "Your workspace" : "Get started"}
+        </p>
 
-        <h3>Practice job interviews with AI</h3>
-
-        <Form {...form}>
-          <form
-            onSubmit={form.handleSubmit(onSubmit)}
-            className="w-full space-y-6 mt-4 form"
-          >
-            {!isSignIn && (
-              <FormField
-                control={form.control}
-                name="name"
-                label="Name"
-                placeholder="Your Name"
-                type="text"
-              />
-            )}
-
-            <FormField
-              control={form.control}
-              name="email"
-              label="Email"
-              placeholder="Your email address"
-              type="email"
-            />
-
-            <FormField
-              control={form.control}
-              name="password"
-              label="Password"
-              placeholder="Enter your password"
-              type="password"
-            />
-
-            <Button
-              className="btn"
-              type="submit"
-              disabled={form.formState.isSubmitting}
-            >
-              {form.formState.isSubmitting
-                ? "Please wait..."
-                : isSignIn
-                  ? "Sign In"
-                  : "Create an Account"}
-            </Button>
-          </form>
-        </Form>
-
-        <p className="text-center">
+        <h1 className="text-3xl font-semibold leading-tight tracking-[-0.04em] sm:text-4xl">
           {isSignIn
-            ? "No account yet?"
-            : "Have an account already?"}
+            ? "Welcome back."
+            : "Create your account."}
+        </h1>
 
-          <Link
-            href={isSignIn ? "/sign-up" : "/sign-in"}
-            className="font-bold text-user-primary ml-1"
-          >
-            {isSignIn ? "Sign Up" : "Sign In"}
-          </Link>
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground sm:text-base">
+          {isSignIn
+            ? "Sign in to continue your interview practice."
+            : "Start preparing for your next opportunity."}
         </p>
       </div>
+
+      {/* Form */}
+      <Form {...form}>
+        <form
+          onSubmit={form.handleSubmit(onSubmit)}
+          className="space-y-5"
+          noValidate
+          aria-busy={isSubmitting}
+        >
+          {!isSignIn && (
+            <FormField
+              control={form.control}
+              name="name"
+              label="Full name"
+              placeholder="Your full name"
+              type="text"
+              autoComplete="name"
+              disabled={isSubmitting}
+            />
+          )}
+
+          <FormField
+            control={form.control}
+            name="email"
+            label="Email address"
+            placeholder="you@example.com"
+            type="email"
+            autoComplete="email"
+            disabled={isSubmitting}
+          />
+
+          <FormField
+            control={form.control}
+            name="password"
+            label="Password"
+            placeholder={
+              isSignIn
+                ? "Enter your password"
+                : "Create a password"
+            }
+            type="password"
+            autoComplete={
+              isSignIn
+                ? "current-password"
+                : "new-password"
+            }
+            disabled={isSubmitting}
+          />
+
+          {!isSignIn && (
+            <p className="text-xs text-muted-foreground">
+              Use at least 6 characters for your password.
+            </p>
+          )}
+
+          <Button
+            type="submit"
+            size="lg"
+            disabled={isSubmitting}
+            className="mt-2 w-full"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="size-4 animate-spin" />
+                {isSignIn
+                  ? "Signing in..."
+                  : "Creating account..."}
+              </>
+            ) : (
+              <>
+                {isSignIn
+                  ? "Sign in"
+                  : "Create account"}
+
+                <ArrowRight className="size-4" />
+              </>
+            )}
+          </Button>
+        </form>
+      </Form>
+
+      {/* Switch authentication mode */}
+      <p className="mt-7 text-center text-sm text-muted-foreground">
+        {isSignIn
+          ? "New to CrackIt?"
+          : "Already have an account?"}
+
+        <Link
+          href={isSignIn ? "/sign-up" : "/sign-in"}
+          className="ml-1.5 font-semibold text-primary underline-offset-4 hover:underline"
+        >
+          {isSignIn
+            ? "Create an account"
+            : "Sign in"}
+        </Link>
+      </p>
+
+      <div className="mt-9 flex items-center justify-center gap-2 border-t border-border pt-6 text-xs text-muted-foreground">
+        <ShieldCheck className="size-4 text-primary" />
+        Protected by Firebase Authentication
+      </div>
+
     </div>
   );
-};
-
-export default AuthForm;
-
+}
