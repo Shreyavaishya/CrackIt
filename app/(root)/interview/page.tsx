@@ -1,15 +1,9 @@
 
-import { redirect } from "next/navigation";
-
 import InterviewSetup from "@/components/InterviewSetup";
-import { getCurrentUser } from "@/lib/actions/auth.action";
+import { getWorkspaceUser } from "@/lib/dashboard";
 
 export default async function InterviewPage() {
-  const user = await getCurrentUser();
-
-  if (!user) {
-    redirect("/sign-in");
-  }
+  await getWorkspaceUser();
 
   return <InterviewSetup />;
 }
