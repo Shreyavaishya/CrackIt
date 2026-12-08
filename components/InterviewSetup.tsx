@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
@@ -24,6 +24,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import InterviewPersonalization from "@/components/InterviewPersonalization";
 import { generateInterview } from "@/lib/actions/interview.action";
 import {
   interviewConfigSchema,
@@ -142,6 +143,13 @@ export default function InterviewSetup() {
   const [topicError, setTopicError] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState("");
+  const [resumeText, setResumeText] = useState("");
+  const [jobDescription, setJobDescription] = useState("");
+  const [isExtracting, setIsExtracting] = useState(false);
+
+  const hasPersonalization = Boolean(
+    resumeText.trim() || jobDescription.trim()
+  );
 
   const questionCount =
     durations.find((item) => item.value === duration)
@@ -200,7 +208,7 @@ export default function InterviewSetup() {
   ) {
     event.preventDefault();
 
-    if (submitting.current) return;
+    if (submitting.current || isExtracting) return;
 
     setError("");
 
@@ -214,6 +222,8 @@ export default function InterviewSetup() {
       type,
       duration,
       techstack: finalTopics,
+      resumeText: resumeText.trim() || undefined,
+      jobDescription: jobDescription.trim() || undefined,
     });
 
     if (!parsed.success) {
@@ -252,7 +262,7 @@ export default function InterviewSetup() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-6xl">
+    <section className="mx-auto w-full max-w-6xl animate-page-enter">
       <header className="mb-7">
         <Link
           href="/dashboard"
@@ -436,11 +446,22 @@ export default function InterviewSetup() {
             </fieldset>
           </section>
 
+          {/* Optional personalization */}
+
+          <InterviewPersonalization
+            resumeText={resumeText}
+            jobDescription={jobDescription}
+            onResumeChange={setResumeText}
+            onJobDescriptionChange={setJobDescription}
+            onExtractingChange={setIsExtracting}
+            disabled={isGenerating}
+          />
+
           {/* Session preferences */}
 
           <section className={cardClass}>
             <SectionHeading
-              number="03"
+              number="04"
               title="Session preferences"
               description="Personalize the topics and length of your practice."
             />
@@ -676,6 +697,8 @@ export default function InterviewSetup() {
                   ["Interview type", type],
                   ["Duration", `${duration} minutes`],
                   ["Questions", String(questionCount)],
+                  ["Resume", resumeText.trim() ? "Added" : "Not added"],
+                  ["Job description", jobDescription.trim() ? "Added" : "Not added"],
                 ].map(([label, value]) => (
                   <div
                     key={label}
@@ -729,7 +752,7 @@ export default function InterviewSetup() {
               <Button
                 type="submit"
                 disabled={
-                  isGenerating || role.trim().length < 2
+                  isGenerating || isExtracting || role.trim().length < 2
                 }
                 className="mt-5 h-12 w-full gap-2"
               >
@@ -740,7 +763,9 @@ export default function InterviewSetup() {
                   </>
                 ) : (
                   <>
-                    Generate interview
+                    {hasPersonalization
+                      ? "Generate personalized interview"
+                      : "Generate interview"}
                     <ArrowRight className="size-4" />
                   </>
                 )}

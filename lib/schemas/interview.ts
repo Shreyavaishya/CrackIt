@@ -1,5 +1,9 @@
+﻿import { z } from "zod";
 
-import { z } from "zod";
+import {
+  MAX_RESUME_CHARACTERS,
+  MAX_JOB_DESCRIPTION_CHARACTERS,
+} from "@/lib/personalization";
 
 export const interviewConfigSchema = z.object({
   role: z.string().trim().min(2).max(100),
@@ -27,6 +31,18 @@ export const interviewConfigSchema = z.object({
     z.literal(30),
     z.literal(45),
   ]),
+
+  resumeText: z
+    .string()
+    .trim()
+    .max(MAX_RESUME_CHARACTERS)
+    .optional(),
+
+  jobDescription: z
+    .string()
+    .trim()
+    .max(MAX_JOB_DESCRIPTION_CHARACTERS)
+    .optional(),
 });
 
 export const interviewQuestionsSchema = z.object({
@@ -35,6 +51,33 @@ export const interviewQuestionsSchema = z.object({
   ).min(3).max(20),
 });
 
+export const interviewContextSchema = z.object({
+  skills: z.array(
+    z.string().trim().min(1).max(100)
+  ).max(20),
+
+  experienceHighlights: z.array(
+    z.string().trim().min(1).max(300)
+  ).max(8),
+
+  jobRequirements: z.array(
+    z.string().trim().min(1).max(300)
+  ).max(10),
+
+  focusAreas: z.array(
+    z.string().trim().min(1).max(200)
+  ).max(8),
+});
+
+export const personalizedInterviewSchema =
+  interviewQuestionsSchema.extend({
+    context: interviewContextSchema,
+  });
+
 export type InterviewConfig = z.infer<
   typeof interviewConfigSchema
+>;
+
+export type InterviewContext = z.infer<
+  typeof interviewContextSchema
 >;

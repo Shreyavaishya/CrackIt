@@ -13,6 +13,13 @@ export default async function WorkspaceLayout({
 
   return (
     <div className="min-h-dvh bg-background lg:flex">
+      <a
+        href="#workspace-content"
+        className="skip-link"
+      >
+        Skip to main content
+      </a>
+
       <WorkspaceSidebar
         user={{
           name: user.name,
@@ -21,7 +28,11 @@ export default async function WorkspaceLayout({
       />
 
       <div className="min-w-0 flex-1">
-        <main className="mx-auto w-full max-w-[1440px] px-5 py-7 sm:px-8 lg:px-10 lg:py-9">
+        <main
+          id="workspace-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[1440px] scroll-mt-20 px-4 py-6 focus:outline-none sm:px-6 sm:py-8 lg:px-8 lg:py-9 xl:px-10"
+        >
           {children}
         </main>
       </div>
