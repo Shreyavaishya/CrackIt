@@ -240,7 +240,7 @@ export default async function FeedbackPage({
   const score = normalizeScore(feedback.totalScore);
 
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-12">
+    <section className=" animate-page-enter mx-auto flex w-full max-w-5xl flex-col gap-6 pb-12">
       <Link
         href="/dashboard"
         className="flex w-fit items-center gap-2 text-sm opacity-70 transition-opacity hover:opacity-100"
@@ -488,6 +488,6 @@ export default async function FeedbackPage({
           Retake interview
         </Link>
       </div>
-    </main>
+    </section>
   );
 }

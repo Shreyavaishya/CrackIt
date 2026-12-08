@@ -56,7 +56,7 @@ export default function InterviewCard({
     : null;
 
   return (
-    <article className="flex min-w-0 flex-col rounded-xl border border-border bg-card p-5 transition-[border-color,box-shadow] duration-200 hover:border-primary/30 hover:shadow-sm">
+    <article className="flex min-w-0 flex-col rounded-xl border border-border bg-card p-5 transition-[border-color,box-shadow] duration-200 hover:border-primary/30 hover:shadow-sm interactive-card">
 
       <div className="flex items-start justify-between gap-3">
         <div className="flex size-11 items-center justify-center rounded-xl bg-secondary text-primary">

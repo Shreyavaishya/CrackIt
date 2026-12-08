@@ -9,12 +9,12 @@ const buttonVariants = cva(
   [
     "inline-flex items-center justify-center gap-2",
     "whitespace-nowrap rounded-lg text-sm font-medium",
-    "transition-[background-color,color,border-color,transform]",
+    "transition-[background-color,color,border-color,transform,box-shadow]",
     "duration-150 ease-out",
     "active:scale-[0.98]",
     "disabled:pointer-events-none disabled:opacity-50",
     "focus-visible:outline-none",
-    "focus-visible:ring-2 focus-visible:ring-ring/40",
+    "focus-visible:ring-2 focus-visible:ring-ring",
     "focus-visible:ring-offset-2 focus-visible:ring-offset-background",
     "aria-invalid:border-destructive",
     "aria-invalid:ring-destructive/20",
@@ -22,6 +22,7 @@ const buttonVariants = cva(
     "[&_svg:not([class*='size-'])]:size-4",
     "shrink-0 [&_svg]:shrink-0",
     "motion-reduce:transform-none",
+    "motion-reduce:transition-none",
   ].join(" "),
   {
     variants: {
@@ -33,7 +34,7 @@ const buttonVariants = cva(
           "bg-destructive text-white hover:bg-destructive/90",
 
         outline:
-          "border border-border bg-card text-foreground hover:bg-accent",
+          "border border-border bg-card text-foreground hover:border-primary/30 hover:bg-accent",
 
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-accent",
@@ -64,6 +65,7 @@ function Button({
   className,
   variant,
   size,
+  type,
   asChild = false,
   ...props
 }: React.ComponentProps<"button"> &
@@ -78,6 +80,7 @@ function Button({
       className={cn(
         buttonVariants({ variant, size, className })
       )}
+      {...(!asChild ? { type: type ?? "button" } : {})}
       {...props}
     />
   );

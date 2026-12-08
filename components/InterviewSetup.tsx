@@ -252,7 +252,7 @@ export default function InterviewSetup() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-6xl">
+    <section className="mx-auto w-full max-w-6xl animate-page-enter">
       <header className="mb-7">
         <Link
           href="/dashboard"

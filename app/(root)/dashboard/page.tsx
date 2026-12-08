@@ -75,10 +75,10 @@ export default async function DashboardPage() {
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 animate-page-enter">
 
       {/* Page header */}
-      <header className="animate-enter">
+      <header>
         <p className="text-xs font-medium text-muted-foreground">
           Workspace / Overview
         </p>
