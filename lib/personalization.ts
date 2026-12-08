@@ -1,0 +1,7 @@
+﻿export const MAX_RESUME_BYTES = 5 * 1024 * 1024;
+
+export const MAX_RESUME_PAGES = 10;
+
+export const MAX_RESUME_CHARACTERS = 15_000;
+
+export const MAX_JOB_DESCRIPTION_CHARACTERS = 10_000;
