@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useRef, useState } from "react";
 import Link from "next/link";
@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 
 import {
   LayoutDashboard,
+  History,
   Mic,
   LogOut,
   Menu,
@@ -32,6 +33,11 @@ const navigation = [
     label: "Interviews",
     href: "/interview",
     icon: Mic,
+  },
+  {
+    label: "History",
+    href: "/history",
+    icon: History,
   },
 ];
 

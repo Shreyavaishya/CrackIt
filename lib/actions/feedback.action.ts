@@ -297,6 +297,7 @@ ${feedbackCategories.join(", ")}
     await batch.commit();
 
     revalidatePath("/dashboard");
+    revalidatePath("/history");
     revalidatePath(`/interview/${interviewId}`);
     revalidatePath(`/interview/${interviewId}/feedback`);
 
