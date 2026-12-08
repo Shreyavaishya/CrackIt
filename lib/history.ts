@@ -1,8 +1,15 @@
-
-import "server-only";
+﻿import "server-only";
 
 import { db } from "@/firebase/admin";
 import { getWorkspaceUser } from "@/lib/dashboard";
+import { feedbackCategories } from "@/lib/schemas/feedback";
+
+export type SkillName = (typeof feedbackCategories)[number];
+
+export interface HistorySkillScore {
+  name: SkillName;
+  score: number;
+}
 
 export interface HistoryAttempt {
   id: string;
@@ -14,6 +21,7 @@ export interface HistoryAttempt {
   totalScore: number | null;
   durationSeconds: number | null;
   createdAt: string | null;
+  categoryScores?: HistorySkillScore[];
 }
 
 function normalizeDate(value: unknown): string | null {
@@ -27,7 +35,13 @@ function normalizeDate(value: unknown): string | null {
     "toDate" in value &&
     typeof value.toDate === "function"
   ) {
-    date = value.toDate();
+    const converted = value.toDate();
+
+    if (!(converted instanceof Date)) {
+      return null;
+    }
+
+    date = converted;
   } else if (
     typeof value === "string" ||
     typeof value === "number"
@@ -76,25 +90,76 @@ function normalizeText(
     : fallback;
 }
 
-export async function getHistoryData() {
+function normalizeCategoryScores(
+  value: unknown
+): HistorySkillScore[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const scores: HistorySkillScore[] = [];
+  const seen = new Set<SkillName>();
+
+  for (const item of value) {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.name !== "string"
+    ) {
+      continue;
+    }
+
+    const name = feedbackCategories.find(
+      (category) => category === item.name
+    );
+
+    const score = normalizeScore(item.score);
+
+    if (!name || score === null || seen.has(name)) {
+      continue;
+    }
+
+    seen.add(name);
+    scores.push({ name, score });
+  }
+
+  return scores;
+}
+
+export async function getHistoryData(
+  options: { includeSkills?: boolean } = {}
+) {
   const user = await getWorkspaceUser();
+
+  const feedbackFields = [
+    "interviewId",
+    "totalScore",
+    "durationSeconds",
+    "createdAt",
+  ];
+
+  if (options.includeSkills) {
+    feedbackFields.push("categoryScores");
+  }
 
   const [interviewSnapshot, feedbackSnapshot] =
     await Promise.all([
       db
         .collection("interviews")
         .where("userId", "==", user.id)
+        .select(
+          "userId",
+          "role",
+          "level",
+          "type",
+          "techstack"
+        )
         .get(),
 
       db
         .collection("feedback")
         .where("userId", "==", user.id)
-        .select(
-          "interviewId",
-          "totalScore",
-          "durationSeconds",
-          "createdAt"
-        )
+        .select(...feedbackFields)
         .get(),
     ]);
 
@@ -160,10 +225,21 @@ export async function getHistoryData() {
       createdAt: normalizeDate(
         feedback.createdAt
       ),
+
+      ...(options.includeSkills
+        ? {
+            categoryScores: normalizeCategoryScores(
+              feedback.categoryScores
+            ),
+          }
+        : {}),
     });
   }
 
   attempts.sort((a, b) => {
+    if (!a.createdAt && b.createdAt) return 1;
+    if (!b.createdAt && a.createdAt) return -1;
+
     const first = a.createdAt
       ? Date.parse(a.createdAt)
       : 0;
@@ -172,10 +248,7 @@ export async function getHistoryData() {
       ? Date.parse(b.createdAt)
       : 0;
 
-    return (
-      second - first ||
-      a.id.localeCompare(b.id)
-    );
+    return second - first || a.id.localeCompare(b.id);
   });
 
   const scores = attempts
@@ -214,11 +287,8 @@ export async function getHistoryData() {
 
     stats: {
       totalAttempts: attempts.length,
-
       scoredAttempts: scores.length,
-
       averageScore,
-
       bestScore,
 
       practiceSeconds: durations.reduce(

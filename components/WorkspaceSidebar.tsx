@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   History,
+  BarChart3,
   Mic,
   LogOut,
   Menu,
@@ -38,6 +39,11 @@ const navigation = [
     label: "History",
     href: "/history",
     icon: History,
+  },
+  {
+    label: "Analytics",
+    href: "/analytics",
+    icon: BarChart3,
   },
 ];
 
@@ -335,3 +341,4 @@ export default function WorkspaceSidebar({
     </>
   );
 }
+

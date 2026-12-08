@@ -298,6 +298,7 @@ ${feedbackCategories.join(", ")}
 
     revalidatePath("/dashboard");
     revalidatePath("/history");
+    revalidatePath("/analytics");
     revalidatePath(`/interview/${interviewId}`);
     revalidatePath(`/interview/${interviewId}/feedback`);
 
@@ -326,3 +327,4 @@ ${feedbackCategories.join(", ")}
     };
   }
 }
+
