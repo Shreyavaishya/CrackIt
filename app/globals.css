@@ -554,3 +554,61 @@
     animation: none;
   }
 }
+
+/* Destructive action confirmation */
+
+.delete-confirmation-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: calc(100% - 2rem);
+  max-width: 440px;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 24px 80px rgb(25 36 30 / 18%);
+}
+
+.delete-confirmation-dialog[open] {
+  animation: confirmation-enter 180ms ease-out both;
+}
+
+.delete-confirmation-dialog::backdrop {
+  background: rgb(25 36 30 / 42%);
+  backdrop-filter: blur(3px);
+}
+
+@keyframes confirmation-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .delete-confirmation-dialog[open] {
+    animation: none;
+  }
+}
+
+/* Deletion dialog spacing */
+.delete-confirmation-dialog {
+  box-sizing: border-box;
+  padding: 24px;
+  width: calc(100% - 32px);
+  max-width: 480px;
+}
+
+@media (max-width: 480px) {
+  .delete-confirmation-dialog {
+    padding: 20px;
+  }
+}

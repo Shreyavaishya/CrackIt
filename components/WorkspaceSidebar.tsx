@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useRef, useState } from "react";
 import Link from "next/link";
@@ -14,6 +14,7 @@ import {
   X,
   Loader2,
   ArrowUpRight,
+  Settings,
 } from "lucide-react";
 
 import { signOut as firebaseSignOut } from "firebase/auth";
@@ -44,6 +45,11 @@ const navigation = [
     label: "Analytics",
     href: "/analytics",
     icon: BarChart3,
+  },
+  {
+    label: "Settings",
+    href: "/settings",
+    icon: Settings,
   },
 ];
 
@@ -341,4 +347,3 @@ export default function WorkspaceSidebar({
     </>
   );
 }
-

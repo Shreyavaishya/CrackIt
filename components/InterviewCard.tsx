@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import DeleteInterviewButton from "@/components/DeleteInterviewButton";
 
 interface InterviewCardProps {
   interview: Interview;
@@ -177,6 +178,12 @@ export default function InterviewCard({
             </Link>
           </Button>
         )}
+
+        <DeleteInterviewButton
+          id={interview.id}
+          role={interview.role}
+          mode="interview"
+        />
       </div>
 
     </article>

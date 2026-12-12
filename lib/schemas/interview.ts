@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 
 import {
   MAX_RESUME_CHARACTERS,
@@ -6,6 +6,7 @@ import {
 } from "@/lib/personalization";
 
 export const interviewConfigSchema = z.object({
+  aiProcessingConsent: z.literal(true),
   role: z.string().trim().min(2).max(100),
 
   level: z.enum([

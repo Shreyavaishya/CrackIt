@@ -444,7 +444,11 @@ export default function LandingPage() {
             Practice with purpose.
           </p>
 
-          <div className="flex gap-5 text-xs text-muted-foreground">
+          <div className="flex flex-wrap gap-5 text-xs text-muted-foreground">
+            <Link href="/privacy" className="hover:text-primary">
+              Privacy policy
+            </Link>
+
             <Link href="/sign-in" className="hover:text-primary">
               Sign in
             </Link>

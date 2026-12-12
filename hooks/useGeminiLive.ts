@@ -210,7 +210,12 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   return [...transcriptRef.current];
 }, [cleanup]);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (voiceConsent: boolean) => {
+    if (voiceConsent !== true) {
+      setError("Please agree to voice and AI processing before starting.");
+      return;
+    }
+
     if (runningRef.current) return;
 
     cleanup();
@@ -279,7 +284,10 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ interviewId }),
+        body: JSON.stringify({
+          interviewId,
+          voiceConsent,
+        }),
       });
 
       const result = await response.json();

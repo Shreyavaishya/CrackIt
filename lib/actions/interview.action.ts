@@ -1,9 +1,10 @@
-﻿"use server";
+"use server";
 
 import { generateText, Output } from "ai";
 import { revalidatePath } from "next/cache";
 
 import { db } from "@/firebase/admin";
+import { assertAccountWritable } from "@/lib/account-guard";
 import { getCurrentUser } from "@/lib/actions/auth.action";
 import { getInterviewModel } from "@/lib/ai";
 
@@ -60,12 +61,14 @@ export async function generateInterview(
       .collection("interviewGenerationUsage")
       .doc(`${user.id}_${today}`);
 
-    const allowed = await db.runTransaction(async (tx) => {
+    const generationVersion = await db.runTransaction(async (tx) => {
+      const historyVersion = await assertAccountWritable(tx, user.id);
+
       const snapshot = await tx.get(usageRef);
       const count = Number(snapshot.data()?.count ?? 0);
 
       if (count >= 10) {
-        return false;
+        return null;
       }
 
       tx.set(
@@ -78,10 +81,10 @@ export async function generateInterview(
         { merge: true }
       );
 
-      return true;
+      return historyVersion;
     });
 
-    if (!allowed) {
+    if (generationVersion === null) {
       return {
         success: false,
         error:
@@ -185,9 +188,16 @@ export async function generateInterview(
       } as const;
     }
 
-    const interviewRef = await db
-      .collection("interviews")
-      .add({
+    const interviewRef = db.collection("interviews").doc();
+
+    await db.runTransaction(async (tx) => {
+      await assertAccountWritable(
+        tx,
+        user.id,
+        generationVersion
+      );
+
+      tx.set(interviewRef, {
         userId: user.id,
         role: config.role,
         level: config.level,
@@ -195,6 +205,12 @@ export async function generateInterview(
         techstack: config.techstack,
         duration: config.duration,
         questions,
+
+        aiConsent: {
+          accepted: config.aiProcessingConsent,
+          version: "2026-12-12",
+          acceptedAt: new Date().toISOString(),
+        },
 
         personalization: {
           enabled: personalized,
@@ -211,6 +227,7 @@ export async function generateInterview(
         status: "ready",
         createdAt: new Date().toISOString(),
       });
+    });
 
     revalidatePath("/dashboard");
 

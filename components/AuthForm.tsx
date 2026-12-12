@@ -1,4 +1,4 @@
-﻿
+
 "use client";
 
 import { z } from "zod";
@@ -328,6 +328,18 @@ export default function AuthForm({
         </form>
       </Form>
 
+      {isSignIn && (
+        <p className="mt-5 text-center text-xs text-muted-foreground">
+          Interrupted account deletion?{" "}
+          <Link
+            href="/account-deletion"
+            className="font-medium text-primary hover:underline"
+          >
+            Resume deletion
+          </Link>
+        </p>
+      )}
+
       {/* Switch authentication mode */}
       <p className="mt-7 text-center text-sm text-muted-foreground">
         {isSignIn
@@ -342,6 +354,20 @@ export default function AuthForm({
             ? "Create an account"
             : "Sign in"}
         </Link>
+      </p>
+
+      <p className="mt-5 text-center text-xs leading-relaxed text-muted-foreground">
+        Learn how CrackIt handles your personal information
+        in our{" "}
+        <Link
+          href="/privacy"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-primary underline-offset-4 hover:underline"
+        >
+          Privacy policy
+        </Link>
+        .
       </p>
 
       <div className="mt-9 flex items-center justify-center gap-2 border-t border-border pt-6 text-xs text-muted-foreground">

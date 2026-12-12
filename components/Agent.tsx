@@ -1,4 +1,4 @@
-﻿
+
 "use client";
 
 import {
@@ -107,6 +107,8 @@ export default function Agent({
 
   const [feedbackStatus, setFeedbackStatus] =
     useState<FeedbackStatus>("idle");
+
+  const [voiceConsent, setVoiceConsent] = useState(false);
 
   const [feedbackError, setFeedbackError] = useState("");
   const [feedbackId, setFeedbackId] = useState("");
@@ -217,6 +219,7 @@ export default function Agent({
 
   const handleStart = async () => {
     if (
+      !voiceConsent ||
       startingRef.current ||
       submittingRef.current ||
       active ||
@@ -237,7 +240,7 @@ export default function Agent({
       setFeedbackError("");
       setFeedbackId("");
 
-      await start();
+      await start(voiceConsent);
     } finally {
       startingRef.current = false;
     }
@@ -570,6 +573,63 @@ export default function Agent({
         </div>
       </div>
 
+      {/* Voice and AI processing consent */}
+
+      {!active &&
+        !connecting &&
+        !generating &&
+        feedbackStatus === "idle" &&
+        !canGenerate && (
+          <div className="rounded-xl border border-border bg-card p-5">
+            <div className="flex items-start gap-3">
+              <ShieldCheck
+                className="mt-0.5 size-5 shrink-0 text-primary"
+                aria-hidden="true"
+              />
+
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold">
+                  Before you begin
+                </h3>
+
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                  Your microphone audio and relevant interview
+                  context are processed by Google Gemini.
+                  Your transcript may be saved and processed
+                  to generate AI-powered feedback.
+                  Avoid sharing confidential or sensitive information.
+                </p>
+
+                <label className="mt-4 flex cursor-pointer items-start gap-3">
+                  <input
+                    type="checkbox"
+                    checked={voiceConsent}
+                    onChange={(event) =>
+                      setVoiceConsent(event.target.checked)
+                    }
+                    className="mt-0.5 size-4 shrink-0 accent-primary"
+                  />
+
+                  <span className="text-sm leading-relaxed">
+                    I agree to the audio and transcript
+                    processing described above for this
+                    interview.
+                  </span>
+                </label>
+
+                <Link
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 inline-block text-xs font-medium text-primary underline underline-offset-4"
+                >
+                  Read our privacy policy
+                </Link>
+              </div>
+            </div>
+          </div>
+        )}
+
       {/* Interview controls */}
 
       <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
@@ -657,6 +717,7 @@ export default function Agent({
             <Button
               type="button"
               onClick={() => void handleStart()}
+              disabled={!voiceConsent}
               className="h-12 gap-2 px-6"
             >
               <Mic className="size-4" />

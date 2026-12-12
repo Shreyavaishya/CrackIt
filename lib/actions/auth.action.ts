@@ -3,13 +3,31 @@
 
 import { auth, db } from "@/firebase/admin";
 import { cookies } from "next/headers";
+import {
+  getAccountDeletionRef,
+  isAccountDeletionStarted,
+} from "@/lib/account-deletion";
 
 // Session duration: 7 days.
 const SESSION_DURATION = 60 * 60 * 24 * 7;
 
 // Create a secure Firebase session cookie.
-export async function setSessionCookie(idToken: string) {
-  await auth.verifyIdToken(idToken, true);
+async function setSessionCookie(idToken: string) {
+  const claims = await auth.verifyIdToken(idToken, true);
+
+  const now = Math.floor(Date.now() / 1000);
+
+  if (
+    !Number.isFinite(claims.auth_time) ||
+    claims.auth_time > now + 30 ||
+    now - claims.auth_time > 5 * 60
+  ) {
+    throw new Error("Recent authentication required.");
+  }
+
+  if (await isAccountDeletionStarted(claims.uid)) {
+    throw new Error("Account is no longer available.");
+  }
 
   const cookieStore = await cookies();
 
@@ -81,7 +99,19 @@ export async function signUp(params: SignUpParams) {
 
     // Avoid duplicate profiles and preserve existing data.
     await db.runTransaction(async (transaction) => {
+      const deletionRecord = await transaction.get(
+        getAccountDeletionRef(claims.uid)
+      );
+
       const userRecord = await transaction.get(userRef);
+
+      if (
+        deletionRecord.exists ||
+        userRecord.data()?.deletionStatus === "deleting" ||
+        userRecord.data()?.deletionStatus === "deleted"
+      ) {
+        throw new Error("Account is no longer available.");
+      }
 
       if (!userRecord.exists) {
         transaction.set(userRef, {
@@ -143,10 +173,14 @@ export async function signIn(params: SignInParams) {
       .doc(claims.uid)
       .get();
 
-    if (!userDoc.exists) {
+    if (
+      !userDoc.exists ||
+      userDoc.data()?.deletionStatus === "deleting" ||
+      userDoc.data()?.deletionStatus === "deleted"
+    ) {
       return {
         success: false,
-        message: "Account profile not found.",
+        message: "Account is no longer available.",
       };
     }
 
@@ -204,7 +238,11 @@ export async function getCurrentUser(): Promise<User | null> {
 
     const data = userDoc.data();
 
-    if (!data) {
+    if (
+      !data ||
+      data.deletionStatus === "deleting" ||
+      data.deletionStatus === "deleted"
+    ) {
       return null;
     }
 

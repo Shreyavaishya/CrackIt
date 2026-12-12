@@ -1,9 +1,10 @@
-﻿
+
 import { Modality } from "@google/genai";
 import { z } from "zod";
 import { interviewContextSchema } from "@/lib/schemas/interview";
 
 import { db } from "@/firebase/admin";
+import { assertAccountWritable } from "@/lib/account-guard";
 import { getCurrentUser } from "@/lib/actions/auth.action";
 import {
   getGeminiLiveClient,
@@ -13,6 +14,7 @@ import {
 export const runtime = "nodejs";
 
 const requestSchema = z.object({
+  voiceConsent: z.literal(true),
   interviewId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
 });
 
@@ -32,7 +34,7 @@ export async function POST(request: Request) {
 
     if (!parsed.success) {
       return Response.json(
-        { error: "Invalid interview ID." },
+        { error: "A valid interview ID and voice processing consent are required." },
         { status: 400 }
       );
     }
@@ -81,6 +83,19 @@ export async function POST(request: Request) {
       .doc(`${user.id}_${today}`);
 
     const allowed = await db.runTransaction(async (tx) => {
+      await assertAccountWritable(tx, user.id);
+
+      const currentInterview = await tx.get(
+        db.collection("interviews").doc(parsed.data.interviewId)
+      );
+
+      if (
+        !currentInterview.exists ||
+        currentInterview.data()?.userId !== user.id
+      ) {
+        throw new Error("Interview is no longer available.");
+      }
+
       const snapshot = await tx.get(usageRef);
       const count = Number(snapshot.data()?.count ?? 0);
 
@@ -95,6 +110,14 @@ export async function POST(request: Request) {
         },
         { merge: true }
       );
+
+      tx.update(currentInterview.ref, {
+        voiceConsent: {
+          accepted: parsed.data.voiceConsent,
+          version: "2026-12-12",
+          acceptedAt: new Date().toISOString(),
+        },
+      });
 
       return true;
     });

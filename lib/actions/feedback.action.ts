@@ -1,10 +1,12 @@
-﻿
+
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { generateText, Output } from "ai";
 import { revalidatePath } from "next/cache";
 
 import { db } from "@/firebase/admin";
+import { assertAccountWritable } from "@/lib/account-guard";
 import { getCurrentUser } from "@/lib/actions/auth.action";
 import { getFeedbackModel } from "@/lib/ai";
 
@@ -80,6 +82,7 @@ export async function completeInterview(
     .collection("feedback")
     .doc(documentId);
 
+  const claimId = randomUUID();
   let claimed = false;
 
   try {
@@ -102,11 +105,44 @@ export async function completeInterview(
     }
 
     const claim = await db.runTransaction(async (tx) => {
+      await assertAccountWritable(tx, user.id);
+      const currentInterview = await tx.get(
+        db.collection("interviews").doc(interviewId)
+      );
+
+      if (
+        !currentInterview.exists ||
+        currentInterview.data()?.userId !== user.id
+      ) {
+        return "invalid";
+      }
+
+      const consent = currentInterview.data()?.voiceConsent;
+
+      if (
+        consent?.accepted !== true ||
+        consent?.version !== "2026-12-12" ||
+        typeof consent?.acceptedAt !== "string" ||
+        !Number.isFinite(Date.parse(consent.acceptedAt))
+      ) {
+        return "consent-required";
+      }
+
       const existing = await tx.get(attemptRef);
       const data = existing.data();
 
-      if (data && data.interviewId !== interviewId) {
+      if (
+        data &&
+        (
+          data.interviewId !== interviewId ||
+          data.userId !== user.id
+        )
+      ) {
         return "invalid";
+      }
+
+      if (data?.status === "deleted") {
+        return "deleted";
       }
 
       if (data?.status === "completed") {
@@ -165,6 +201,13 @@ export async function completeInterview(
         transcript,
         durationSeconds,
         status: "processing",
+        processingConsent: {
+          accepted: true,
+          version: consent.version,
+          acceptedAt: consent.acceptedAt,
+          verifiedAt: now,
+        },
+        claimId,
         createdAt: data?.createdAt ?? now,
         updatedAt: now,
       });
@@ -183,7 +226,11 @@ export async function completeInterview(
       return {
         success: false,
         error:
-          claim === "limited"
+          claim === "consent-required"
+            ? "Voice and feedback processing consent is required."
+            : claim === "deleted"
+            ? "This interview attempt has been deleted."
+            : claim === "limited"
             ? "Daily feedback limit reached."
             : claim === "processing"
               ? "Feedback is already being generated. Please try again shortly."
@@ -268,7 +315,25 @@ ${feedbackCategories.join(", ")}
 
     const now = new Date().toISOString();
 
-    const batch = db.batch();
+    await db.runTransaction(async (batch) => {
+      await assertAccountWritable(batch, user.id);
+      const currentInterview = await batch.get(
+        db.collection("interviews").doc(interviewId)
+      );
+
+      const currentAttempt = await batch.get(attemptRef);
+
+      if (
+        !currentInterview.exists ||
+        currentInterview.data()?.userId !== user.id ||
+        !currentAttempt.exists ||
+        currentAttempt.data()?.userId !== user.id ||
+        currentAttempt.data()?.interviewId !== interviewId ||
+        currentAttempt.data()?.status !== "processing" ||
+        currentAttempt.data()?.claimId !== claimId
+      ) {
+        throw new Error("Interview or attempt is no longer available.");
+      }
 
     batch.set(feedbackRef, {
       interviewId,
@@ -294,7 +359,7 @@ ${feedbackCategories.join(", ")}
       updatedAt: now,
     });
 
-    await batch.commit();
+    });
 
     revalidatePath("/dashboard");
     revalidatePath("/history");
@@ -315,9 +380,24 @@ ${feedbackCategories.join(", ")}
     );
 
     if (claimed) {
-      await attemptRef.update({
-        status: "failed",
-        updatedAt: new Date().toISOString(),
+      await db.runTransaction(async (tx) => {
+        await assertAccountWritable(tx, user.id);
+
+        const attempt = await tx.get(attemptRef);
+        const data = attempt.data();
+
+        if (
+          attempt.exists &&
+          data?.userId === user.id &&
+          data?.interviewId === interviewId &&
+          data?.status === "processing" &&
+          data?.claimId === claimId
+        ) {
+          tx.update(attemptRef, {
+            status: "failed",
+            updatedAt: new Date().toISOString(),
+          });
+        }
       }).catch(() => {});
     }
 
@@ -327,4 +407,3 @@ ${feedbackCategories.join(", ")}
     };
   }
 }
-

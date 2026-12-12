@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -20,6 +20,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import DeleteInterviewButton from "@/components/DeleteInterviewButton";
 import type { HistoryAttempt } from "@/lib/history";
 
 interface HistoryStats {
@@ -427,6 +428,12 @@ export default function InterviewHistory({
                               <ArrowUpRight className="size-4" />
                             </Link>
                           </Button>
+
+                          <DeleteInterviewButton
+                            id={attempt.id}
+                            role={attempt.role}
+                            mode="attempt"
+                          />
                         </div>
                       </div>
                     </div>

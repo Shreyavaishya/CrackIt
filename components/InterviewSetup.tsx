@@ -1,4 +1,4 @@
-﻿
+
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
@@ -143,6 +143,7 @@ export default function InterviewSetup() {
   const [topicError, setTopicError] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState("");
+  const [aiProcessingConsent, setAiProcessingConsent] = useState(false);
   const [resumeText, setResumeText] = useState("");
   const [jobDescription, setJobDescription] = useState("");
   const [isExtracting, setIsExtracting] = useState(false);
@@ -210,6 +211,11 @@ export default function InterviewSetup() {
 
     if (submitting.current || isExtracting) return;
 
+    if (!aiProcessingConsent) {
+      setError("Please agree to AI data processing before continuing.");
+      return;
+    }
+
     setError("");
 
     const finalTopics = mergeTopics(topicInput);
@@ -217,6 +223,7 @@ export default function InterviewSetup() {
     if (finalTopics === null) return;
 
     const parsed = interviewConfigSchema.safeParse({
+      aiProcessingConsent,
       role,
       level,
       type,
@@ -749,10 +756,51 @@ export default function InterviewSetup() {
                 </div>
               )}
 
+              <div className="mt-5 rounded-xl border border-border bg-background p-3">
+                <p className="text-xs font-semibold">
+                  AI data processing
+                </p>
+
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                  Your interview configuration and any resume or
+                  job description you provide will be processed
+                  by Google Gemini to generate interview questions.
+                  Avoid including unnecessary personal information.
+                </p>
+
+                <label className="mt-3 flex cursor-pointer items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    checked={aiProcessingConsent}
+                    disabled={isGenerating}
+                    onChange={(event) =>
+                      setAiProcessingConsent(event.target.checked)
+                    }
+                    className="mt-0.5 size-4 shrink-0 accent-primary"
+                  />
+
+                  <span className="text-xs leading-relaxed">
+                    I agree to the AI processing described above.
+                  </span>
+                </label>
+
+                <Link
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 inline-block text-xs font-medium text-primary underline underline-offset-4"
+                >
+                  Privacy policy
+                </Link>
+              </div>
+
               <Button
                 type="submit"
                 disabled={
-                  isGenerating || isExtracting || role.trim().length < 2
+                  isGenerating ||
+                  isExtracting ||
+                  !aiProcessingConsent ||
+                  role.trim().length < 2
                 }
                 className="mt-5 h-12 w-full gap-2"
               >
