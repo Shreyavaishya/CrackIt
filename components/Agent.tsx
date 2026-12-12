@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import {
@@ -102,6 +102,7 @@ export default function Agent({
     messages,
     start,
     stop,
+    cancelConnection,
     toggleMute,
   } = useGeminiLive(interviewId, initialDuration);
 
@@ -217,7 +218,7 @@ export default function Agent({
     router,
   ]);
 
-  const handleStart = async () => {
+  const handleStart = () => {
     if (
       !voiceConsent ||
       startingRef.current ||
@@ -240,7 +241,7 @@ export default function Agent({
       setFeedbackError("");
       setFeedbackId("");
 
-      await start(voiceConsent);
+      void start(voiceConsent);
     } finally {
       startingRef.current = false;
     }
@@ -677,7 +678,7 @@ export default function Agent({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => stop()}
+                onClick={cancelConnection}
                 className="h-12"
               >
                 Cancel

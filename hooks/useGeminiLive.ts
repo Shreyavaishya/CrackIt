@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -56,6 +56,20 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   const generationRef = useRef(0);
   const startedAtRef = useRef(0);
 
+  const startupTimerRef = useRef<
+    ReturnType<typeof setTimeout> | null
+  >(null);
+
+  const requestControllerRef =
+    useRef<AbortController | null>(null);
+
+  const clearStartupTimer = useCallback(() => {
+    if (startupTimerRef.current !== null) {
+      clearTimeout(startupTimerRef.current);
+      startupTimerRef.current = null;
+    }
+  }, []);
+
   const transcriptRef = useRef<TranscriptMessage[]>([]);
 
   const stopPlayback = useCallback(() => {
@@ -77,6 +91,11 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   const cleanup = useCallback(() => {
     runningRef.current = false;
     generationRef.current += 1;
+
+    clearStartupTimer();
+
+    requestControllerRef.current?.abort();
+    requestControllerRef.current = null;
 
     const session = sessionRef.current;
     sessionRef.current = null;
@@ -116,7 +135,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     if (output && output.state !== "closed") {
       void output.close().catch(() => {});
     }
-  }, [stopPlayback]);
+  }, [stopPlayback, clearStartupTimer]);
 
   const appendTranscript = useCallback(
     (role: TranscriptMessage["role"], text: string) => {
@@ -237,6 +256,40 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
       runningRef.current &&
       generationRef.current === generation;
 
+    const fail = (message: string) => {
+      if (!isCurrent()) return;
+
+      if (startedAtRef.current > 0) {
+        setElapsed(
+          Math.floor(
+            (Date.now() - startedAtRef.current) / 1000
+          )
+        );
+
+        startedAtRef.current = 0;
+      }
+
+      cleanup();
+      setError(message);
+      setStatus("error");
+    };
+
+    const setStartupDeadline = (
+      timeoutMs: number,
+      message: string
+    ) => {
+      clearStartupTimer();
+
+      startupTimerRef.current = setTimeout(() => {
+        fail(message);
+      }, timeoutMs);
+    };
+
+    setStartupDeadline(
+      45000,
+      "Microphone setup timed out. Check your microphone permissions and try again."
+    );
+
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error(
@@ -279,8 +332,17 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
       if (!isCurrent()) return;
 
+      setStartupDeadline(
+        20000,
+        "The interview server took too long to respond. Please try again."
+      );
+
+      const controller = new AbortController();
+      requestControllerRef.current = controller;
+
       const response = await fetch("/api/live/token", {
         method: "POST",
+        signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
         },
@@ -293,6 +355,8 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
       const result = await response.json();
 
       if (!isCurrent()) return;
+
+      requestControllerRef.current = null;
 
       if (!response.ok || !result.token) {
         throw new Error(
@@ -365,11 +429,11 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
           } catch {
             if (!isCurrent()) return;
 
-            cleanup();
-            setError("Audio connection was interrupted.");
-            setStatus("error");
+            fail("Audio connection was interrupted.");
           }
         };
+
+        clearStartupTimer();
 
         startedAtRef.current = Date.now();
         setStatus("active");
@@ -378,6 +442,11 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
           text: "Please begin the mock interview.",
         });
       };
+
+      setStartupDeadline(
+        20000,
+        "The AI interviewer could not connect in time. Please try again."
+      );
 
       const session = await ai.live.connect({
         model: result.model,
@@ -389,6 +458,8 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
           onmessage(message) {
             if (!isCurrent()) return;
+
+            try {
 
             if (message.setupComplete) {
               setupReady = true;
@@ -429,29 +500,33 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
                 }
               }
             }
+            } catch {
+              fail(
+                "Unable to process the live interview response. Please try again."
+              );
+            }
           },
 
           onerror() {
             if (!isCurrent()) return;
 
-            cleanup();
-            setError("The live connection encountered an error.");
-            setStatus("error");
+            fail("The live connection encountered an error.");
           },
 
           onclose(event) {
             if (!isCurrent()) return;
 
-            cleanup();
+            if (!activated) {
+              fail("The AI connection closed before the interview started.");
+              return;
+            }
 
             if (event.code === 1000) {
-  stop();
-} else {
-              setError(
-                `Voice connection closed (${event.code}).`
+              stop();
+            } else {
+              fail(
+                `Voice connection closed (${event.code}). Your available transcript has been preserved.`
               );
-
-              setStatus("error");
             }
           },
         },
@@ -469,15 +544,11 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     } catch (cause) {
       if (!isCurrent()) return;
 
-      cleanup();
-
-      setError(
+      fail(
         cause instanceof Error
           ? cause.message
           : "Unable to start voice interview."
       );
-
-      setStatus("error");
     }
   }, [
     interviewId,
@@ -486,7 +557,26 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     playAudio,
     stopPlayback,
     stop,
+    clearStartupTimer,
   ]);
+
+  const cancelConnection = useCallback(() => {
+    if (!runningRef.current || startedAtRef.current > 0) {
+      return;
+    }
+
+    cleanup();
+
+    startedAtRef.current = 0;
+    mutedRef.current = false;
+    transcriptRef.current = [];
+
+    setElapsed(0);
+    setMuted(false);
+    setMessages([]);
+    setError("");
+    setStatus("idle");
+  }, [cleanup]);
 
   const toggleMute = useCallback(() => {
     const next = !mutedRef.current;
@@ -541,6 +631,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     messages,
     start,
     stop,
+    cancelConnection,
     toggleMute,
   };
 }
