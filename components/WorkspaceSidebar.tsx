@@ -1,4 +1,6 @@
-"use client";
+﻿"use client";
+
+import { clearAllInterviewCheckpoints } from "@/lib/interview-checkpoint.client";
 
 import { useRef, useState } from "react";
 import Link from "next/link";
@@ -96,6 +98,8 @@ export default function WorkspaceSidebar({
     try {
       await firebaseSignOut(auth);
       await signOut();
+
+      clearAllInterviewCheckpoints();
 
       closeMobileNavigation();
 

@@ -64,6 +64,9 @@ const sections = [
     title: "7. Cookies and browser storage",
     paragraphs: [
       "CrackIt uses authentication cookies and browser storage to maintain account sessions and support application functionality.",
+      "During voice interviews, temporary transcript checkpoints may be stored in your browser session storage to help recover conversations after an accidental refresh or interruption.",
+      "These checkpoints are intended for recovery within the same browser tab and expire for recovery purposes after two hours without an update. Expired checkpoints are removed when checked by the application.",
+      "Temporary checkpoints contain transcript text, an interview attempt identifier and elapsed duration. They do not contain raw microphone recordings or Gemini access credentials.",
       "Disabling essential authentication storage may prevent certain features from working correctly.",
     ],
   },
@@ -131,7 +134,7 @@ export default function PrivacyPage() {
           </p>
 
           <p className="mt-4 text-xs text-muted-foreground">
-            Last updated: December 12, 2026
+            Last updated: December 13, 2026
           </p>
         </div>
 

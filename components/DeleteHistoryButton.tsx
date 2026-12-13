@@ -1,5 +1,7 @@
 ﻿"use client";
 
+import { clearAllInterviewCheckpoints } from "@/lib/interview-checkpoint.client";
+
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Loader2, Trash2 } from "lucide-react";
@@ -53,6 +55,8 @@ export default function DeleteHistoryButton() {
 
       dialogRef.current?.close();
       setConfirmation("");
+
+      clearAllInterviewCheckpoints();
 
       toast.success("Interview history deleted.");
 

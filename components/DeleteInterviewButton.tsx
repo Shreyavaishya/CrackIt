@@ -1,5 +1,7 @@
 ﻿"use client";
 
+import { clearCheckpointForDeletedRecord } from "@/lib/interview-checkpoint.client";
+
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -69,6 +71,8 @@ export default function DeleteInterviewButton({
         setError(result.error);
         return;
       }
+
+      clearCheckpointForDeletedRecord(id, isInterview);
 
       dialogRef.current?.close();
 

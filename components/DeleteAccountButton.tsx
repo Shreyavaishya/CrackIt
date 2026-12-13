@@ -1,5 +1,7 @@
 ﻿"use client";
 
+import { clearAllInterviewCheckpoints } from "@/lib/interview-checkpoint.client";
+
 import { useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -135,6 +137,8 @@ export default function DeleteAccountButton({
       await firebaseSignOut(auth).catch(
         () => undefined
       );
+
+      clearAllInterviewCheckpoints();
 
       toast.success("Your account has been deleted.");
 
@@ -382,6 +386,3 @@ export default function DeleteAccountButton({
     </>
   );
 }
-
-
-

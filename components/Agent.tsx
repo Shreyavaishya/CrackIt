@@ -42,6 +42,17 @@ import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { completeInterview } from "@/lib/actions/feedback.action";
 import { retrySavedFeedback } from "@/lib/actions/feedback-recovery.action";
 import { useFeedbackRecovery } from "@/hooks/useFeedbackRecovery";
+import { useInterviewCheckpoint } from "@/hooks/useInterviewCheckpoint";
+
+import {
+  getInterviewCheckpoint,
+  getCheckpointRevision,
+  invalidateCheckpointWriters,
+  saveInterviewCheckpoint,
+  clearInterviewCheckpoint,
+  pruneExpiredInterviewCheckpoints,
+  type InterviewCheckpoint,
+} from "@/lib/interview-checkpoint.client";
 import {
   savePendingFeedback,
   getPendingFeedback,
@@ -140,6 +151,9 @@ export default function Agent({
   const [recoveryReady, setRecoveryReady] =
     useState(false);
 
+  const [recoveredCheckpoint, setRecoveredCheckpoint] =
+    useState<InterviewCheckpoint | null>(null);
+
   const recovery = useFeedbackRecovery(
     interviewId,
     pendingAttemptId,
@@ -150,8 +164,36 @@ export default function Agent({
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      pruneExpiredInterviewCheckpoints();
+
+      const pendingId = getPendingFeedback(
+        userId,
+        interviewId
+      );
+
+      const checkpoint = getInterviewCheckpoint(
+        userId,
+        interviewId
+      );
+
+      const matchingCheckpoint =
+        checkpoint &&
+        (!pendingId || checkpoint.attemptId === pendingId)
+          ? checkpoint
+          : null;
+
+      if (checkpoint && !matchingCheckpoint) {
+        clearInterviewCheckpoint(
+          userId,
+          interviewId,
+          checkpoint.attemptId
+        );
+      }
+
+      setRecoveredCheckpoint(matchingCheckpoint);
+
       setPendingAttemptId(
-        getPendingFeedback(userId, interviewId)
+        pendingId ?? matchingCheckpoint?.attemptId ?? null
       );
 
       setRecoveryReady(true);
@@ -169,14 +211,39 @@ export default function Agent({
 
   const transcriptRef = useRef<HTMLDivElement>(null);
 
+  const [checkpointAttemptId, setCheckpointAttemptId] =
+    useState<string | null>(null);
+
+  const checkpointRevisionRef = useRef<number | null>(null);
+
   const active = status === "active";
   const connecting = status === "connecting";
   const finalizing = status === "finalizing";
   const ended = status === "ended";
   const generating = feedbackStatus === "generating";
 
+  useInterviewCheckpoint({
+    userId,
+    interviewId,
+    attemptId: checkpointAttemptId,
+    messages,
+    elapsed,
+    enabled:
+      voiceConsent &&
+      recoveryReady &&
+      checkpointAttemptId !== null &&
+      !pendingAttemptId &&
+      feedbackStatus === "idle" &&
+      (active || finalizing || ended || status === "error"),
+  });
+
   const transcriptValidation = validateTranscript(messages);
   const canGenerate = transcriptValidation.valid;
+
+  const canRecoverCheckpoint =
+    recoveredCheckpoint !== null &&
+    recoveredCheckpoint.attemptId === pendingAttemptId &&
+    validateTranscript(recoveredCheckpoint.transcript).valid;
 
   const reportUrl = feedbackId
     ? `/interview/${interviewId}/feedback?attempt=${encodeURIComponent(feedbackId)}`
@@ -192,7 +259,15 @@ export default function Agent({
   const generateFeedback = useCallback(async () => {
     if (
       !navigator.onLine ||
-      (status !== "ended" && status !== "error") ||
+      (
+        status !== "ended" &&
+        status !== "error" &&
+        !(
+          status === "idle" &&
+          canRecoverCheckpoint &&
+          recovery.status === "not-found"
+        )
+      ) ||
       submittingRef.current ||
       submittedRef.current
     ) {
@@ -200,21 +275,79 @@ export default function Agent({
     }
 
     if (!requestRef.current) {
-      if (!attemptIdRef.current || !canGenerate) {
-        return;
-      }
+      if (
+        status === "idle" &&
+        canRecoverCheckpoint &&
+        recoveredCheckpoint &&
+        recovery.status === "not-found"
+      ) {
+        const checkpoint = getInterviewCheckpoint(
+          userId,
+          interviewId
+        );
 
-      requestRef.current = {
-        interviewId,
-        attemptId: attemptIdRef.current,
-        transcript: prepareTranscript(messages),
-        durationSeconds: elapsed,
-      };
+        if (
+          !checkpoint ||
+          checkpoint.attemptId !== recoveredCheckpoint.attemptId ||
+          !validateTranscript(checkpoint.transcript).valid
+        ) {
+          setFeedbackError(
+            "The temporary conversation is no longer available."
+          );
+
+          setRecoveredCheckpoint(null);
+          return;
+        }
+
+        requestRef.current = {
+          interviewId,
+          attemptId: checkpoint.attemptId,
+          transcript: prepareTranscript(checkpoint.transcript),
+          durationSeconds: checkpoint.durationSeconds,
+        };
+      } else {
+        if (!attemptIdRef.current || !canGenerate) {
+          return;
+        }
+
+        requestRef.current = {
+          interviewId,
+          attemptId: attemptIdRef.current,
+          transcript: prepareTranscript(messages),
+          durationSeconds: elapsed,
+        };
+      }
+    }
+
+    if (
+      checkpointRevisionRef.current !== null &&
+      checkpointRevisionRef.current !== getCheckpointRevision()
+    ) {
+      setFeedbackError(
+        "This interview session is no longer available."
+      );
+      return;
     }
 
     submittingRef.current = true;
 
     const pendingId = requestRef.current.attemptId;
+
+    invalidateCheckpointWriters();
+
+    checkpointRevisionRef.current = getCheckpointRevision();
+
+    setCheckpointAttemptId(null);
+
+    saveInterviewCheckpoint(
+      userId,
+      interviewId,
+      {
+        attemptId: pendingId,
+        transcript: requestRef.current.transcript,
+        durationSeconds: requestRef.current.durationSeconds,
+      }
+    );
 
     savePendingFeedback(
       userId,
@@ -247,6 +380,14 @@ export default function Agent({
         pendingId
       );
 
+      clearInterviewCheckpoint(
+        userId,
+        interviewId,
+        pendingId
+      );
+
+      setRecoveredCheckpoint(null);
+
       setPendingAttemptId(null);
 
       setFeedbackId(result.feedbackId);
@@ -276,6 +417,9 @@ export default function Agent({
     messages,
     elapsed,
     canGenerate,
+    canRecoverCheckpoint,
+    recoveredCheckpoint,
+    recovery.status,
     status,
     router,
   ]);
@@ -322,6 +466,14 @@ export default function Agent({
         pendingAttemptId
       );
 
+      clearInterviewCheckpoint(
+        userId,
+        interviewId,
+        pendingAttemptId
+      );
+
+      setRecoveredCheckpoint(null);
+
       setPendingAttemptId(null);
       setFeedbackId(result.feedbackId);
       setFeedbackStatus("completed");
@@ -367,6 +519,10 @@ export default function Agent({
 
     try {
       attemptIdRef.current = crypto.randomUUID();
+
+      checkpointRevisionRef.current = getCheckpointRevision();
+
+      setCheckpointAttemptId(attemptIdRef.current);
 
       submittedRef.current = false;
       requestRef.current = null;
@@ -557,6 +713,33 @@ export default function Agent({
             </div>
           </div>
 
+          {recoveredCheckpoint &&
+            recovery.status === "not-found" && (
+              <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-4">
+                <h3 className="text-sm font-semibold">
+                  Interrupted conversation found
+                </h3>
+
+                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                  {canRecoverCheckpoint
+                    ? "Your browser preserved answers from your previous session."
+                    : "A conversation was recovered, but it does not contain enough valid answers for feedback."}
+                </p>
+
+                <div className="mt-3 flex flex-wrap gap-4 text-xs font-medium">
+                  <span>
+                    {formatTime(recoveredCheckpoint.durationSeconds)}
+                    {" "}captured
+                  </span>
+
+                  <span>
+                    {recoveredCheckpoint.transcript.length}
+                    {" "}messages
+                  </span>
+                </div>
+              </div>
+            )}
+
           {!isOnline && (
             <div className="mt-4 flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-sm">
               <WifiOff className="size-4 shrink-0" />
@@ -589,6 +772,22 @@ export default function Agent({
                       interviewId,
                       pendingAttemptId
                     );
+
+                    clearInterviewCheckpoint(
+                      userId,
+                      interviewId,
+                      pendingAttemptId
+                    );
+
+                    setRecoveredCheckpoint(null);
+
+                    clearInterviewCheckpoint(
+                      userId,
+                      interviewId,
+                      pendingAttemptId
+                    );
+
+                    setRecoveredCheckpoint(null);
                   }}
                 >
                   <ClipboardCheck className="mr-2 size-4" />
@@ -604,14 +803,17 @@ export default function Agent({
                 <RefreshCw className="mr-2 size-4" />
                 Retry saved feedback
               </Button>
-            ) : recovery.status === "not-found" && canGenerate ? (
+            ) : recovery.status === "not-found" &&
+              (canGenerate || canRecoverCheckpoint) ? (
               <Button
                 className="w-full"
                 disabled={!isOnline}
                 onClick={() => void generateFeedback()}
               >
-                <RefreshCw className="mr-2 size-4" />
-                Submit feedback again
+                <ClipboardCheck className="mr-2 size-4" />
+                {canRecoverCheckpoint
+                  ? "Generate partial feedback"
+                  : "Submit feedback again"}
               </Button>
             ) : (
               <Button
@@ -628,7 +830,7 @@ export default function Agent({
             {(recovery.status === "deleted" ||
               recovery.status === "paused" ||
               recovery.status === "error" ||
-              (recovery.status === "not-found" && !canGenerate)) &&
+              (recovery.status === "not-found" && (!canGenerate || canRecoverCheckpoint))) &&
               !generating && (
                 <Button
                   variant="outline"
@@ -647,6 +849,22 @@ export default function Agent({
                       interviewId,
                       pendingAttemptId
                     );
+
+                    clearInterviewCheckpoint(
+                      userId,
+                      interviewId,
+                      pendingAttemptId
+                    );
+
+                    setRecoveredCheckpoint(null);
+
+                    clearInterviewCheckpoint(
+                      userId,
+                      interviewId,
+                      pendingAttemptId
+                    );
+
+                    setRecoveredCheckpoint(null);
 
                     setPendingAttemptId(null);
                     setFeedbackStatus("error");
@@ -980,7 +1198,11 @@ export default function Agent({
                   Your microphone audio and relevant interview
                   context are processed by Google Gemini.
                   Your transcript may be saved and processed
-                  to generate AI-powered feedback.
+                  to generate AI-powered feedback. Temporary
+                  transcript checkpoints may also be stored
+                  in this browser tab to recover interrupted
+                  interviews for up to two hours after the
+                  last checkpoint update.
                   Avoid sharing confidential or sensitive information.
                 </p>
 
