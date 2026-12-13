@@ -128,6 +128,7 @@ export default function Agent({
 
   const active = status === "active";
   const connecting = status === "connecting";
+  const finalizing = status === "finalizing";
   const ended = status === "ended";
   const generating = feedbackStatus === "generating";
 
@@ -156,6 +157,7 @@ export default function Agent({
   const generateFeedback = useCallback(async () => {
     if (
       !navigator.onLine ||
+      (status !== "ended" && status !== "error") ||
       submittingRef.current ||
       submittedRef.current
     ) {
@@ -222,6 +224,7 @@ export default function Agent({
     messages,
     elapsed,
     canGenerate,
+    status,
     router,
   ]);
 
@@ -232,7 +235,8 @@ export default function Agent({
       startingRef.current ||
       submittingRef.current ||
       active ||
-      connecting
+      connecting ||
+      finalizing
     ) {
       return;
     }
@@ -286,7 +290,9 @@ export default function Agent({
     }
   }, [messages]);
 
-  const statusLabel = generating
+  const statusLabel = finalizing
+    ? "Finalizing transcript"
+    : generating
     ? "Analyzing interview"
     : feedbackStatus === "completed"
       ? "Feedback ready"
@@ -304,7 +310,9 @@ export default function Agent({
               ? "Connection interrupted"
               : "Ready to begin";
 
-  const interviewerLabel = active
+  const interviewerLabel = finalizing
+    ? "Completing your conversation..."
+    : active
     ? speaking
       ? "Speaking..."
       : muted
@@ -333,7 +341,7 @@ export default function Agent({
                 "size-2.5 shrink-0 rounded-full",
                 active
                   ? "bg-primary"
-                  : connecting || generating
+                  : connecting || finalizing || generating
                     ? "bg-amber-500 motion-safe:animate-pulse"
                     : status === "error"
                       ? "bg-destructive"
@@ -399,7 +407,11 @@ export default function Agent({
 
               <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <Wifi className="size-3.5" />
-                {active ? "Connected" : "Voice session"}
+                {finalizing
+                  ? "Finalizing"
+                  : active
+                    ? "Connected"
+                    : "Voice session"}
               </span>
             </div>
 
@@ -493,10 +505,13 @@ export default function Agent({
               </div>
             </div>
 
-            {active && (
-              <span className="flex items-center gap-1.5 text-xs font-medium text-primary">
+            {(active || finalizing) && (
+              <span
+                role="status"
+                className="flex items-center gap-1.5 text-xs font-medium text-primary"
+              >
                 <span className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />
-                Live
+                {finalizing ? "Finalizing" : "Live"}
               </span>
             )}
           </header>
@@ -588,6 +603,7 @@ export default function Agent({
 
       {!active &&
         !connecting &&
+        !finalizing &&
         !generating &&
         feedbackStatus === "idle" &&
         !canGenerate && (
@@ -741,6 +757,15 @@ export default function Agent({
                 Cancel
               </Button>
             </>
+          ) : finalizing ? (
+            <Button
+              type="button"
+              disabled
+              className="h-12 gap-2"
+            >
+              <Loader2 className="size-4 motion-safe:animate-spin" />
+              Finalizing transcript...
+            </Button>
           ) : generating ? (
             <Button disabled className="h-12 gap-2">
               <Loader2 className="size-4 motion-safe:animate-spin" />
@@ -790,7 +815,7 @@ export default function Agent({
             </Button>
           )}
 
-          {!active && !connecting && !generating && (
+          {!active && !connecting && !finalizing && !generating && (
             <Button asChild variant="ghost" className="h-12">
               <Link href="/dashboard">
                 <ArrowLeft className="size-4" />
@@ -805,8 +830,10 @@ export default function Agent({
             ? "Speak naturally. You can mute your microphone or end the interview at any time."
             : connecting
               ? "Allow microphone access when prompted by your browser."
-              : generating
-                ? "Please keep this page open while your report is prepared."
+              : finalizing
+                ? "Your microphone is off. Please wait while we capture the remaining transcript."
+                : generating
+                  ? "Please keep this page open while your report is prepared."
                 : "Your microphone is only enabled during interview setup and the live session."}
         </p>
       </div>

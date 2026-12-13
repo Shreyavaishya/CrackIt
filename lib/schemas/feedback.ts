@@ -1,5 +1,6 @@
-
+﻿
 import { z } from "zod";
+import { TRANSCRIPT_LIMITS } from "@/lib/transcript";
 
 export const feedbackCategories = [
   "Communication Skills",
@@ -13,11 +14,13 @@ export const transcriptSchema = z
   .array(
     z.object({
       role: z.enum(["user", "assistant"]),
-      content: z.string().trim().min(1).max(30000),
+      content: z.string().trim().min(1).max(
+        TRANSCRIPT_LIMITS.maxMessageLength
+      ),
     })
   )
-  .min(2)
-  .max(300);
+  .min(TRANSCRIPT_LIMITS.minMessages)
+  .max(TRANSCRIPT_LIMITS.maxMessages);
 
 export const feedbackRequestSchema = z.object({
   interviewId: z.string().min(1).max(128)

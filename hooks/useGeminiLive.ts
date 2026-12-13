@@ -1,6 +1,14 @@
 ﻿
 "use client";
 
+import {
+  appendTranscriptFragment,
+  type TranscriptMessage,
+  type TranscriptRole,
+} from "@/lib/transcript";
+
+export type { TranscriptMessage } from "@/lib/transcript";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -26,13 +34,11 @@ export type LiveStatus =
   | "idle"
   | "connecting"
   | "active"
+  | "finalizing"
   | "ended"
   | "error";
 
-export interface TranscriptMessage {
-  role: "user" | "assistant";
-  content: string;
-}
+
 
 export function useGeminiLive(interviewId: string, initialDuration = 15) {
   const [status, setStatus] = useState<LiveStatus>("idle");
@@ -70,6 +76,17 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   const generationRef = useRef(0);
   const startedAtRef = useRef(0);
 
+  const finalizingRef = useRef(false);
+  const audioInputEndedRef = useRef(false);
+
+  const finalizationTimerRef = useRef<
+    ReturnType<typeof setTimeout> | null
+  >(null);
+
+  const flushTimerRef = useRef<
+    ReturnType<typeof setTimeout> | null
+  >(null);
+
   const startupTimerRef = useRef<
     ReturnType<typeof setTimeout> | null
   >(null);
@@ -85,6 +102,13 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   }, []);
 
   const transcriptRef = useRef<TranscriptMessage[]>([]);
+
+  const completedTurnsRef = useRef<
+    Record<TranscriptRole, boolean>
+  >({
+    user: false,
+    assistant: false,
+  });
 
   const stopPlayback = useCallback(() => {
     const sources = [...sourcesRef.current];
@@ -103,6 +127,19 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     // Invalidate callbacks before releasing resources.
     runningRef.current = false;
     generationRef.current += 1;
+
+    finalizingRef.current = false;
+    audioInputEndedRef.current = false;
+
+    if (finalizationTimerRef.current !== null) {
+      clearTimeout(finalizationTimerRef.current);
+      finalizationTimerRef.current = null;
+    }
+
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
 
     clearStartupTimer();
 
@@ -156,23 +193,33 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   }, [stopPlayback, clearStartupTimer]);
 
   const appendTranscript = useCallback(
-    (role: TranscriptMessage["role"], text: string) => {
-      if (!text) return;
+    (
+      role: TranscriptRole,
+      text?: string,
+      finished = false
+    ) => {
+      if (!runningRef.current) return;
 
-      const updated = [...transcriptRef.current];
-      const last = updated[updated.length - 1];
-
-      if (last?.role === role) {
-        updated[updated.length - 1] = {
+      if (
+        typeof text === "string" &&
+        text.length > 0
+      ) {
+        const updated = appendTranscriptFragment(
+          transcriptRef.current,
           role,
-          content: last.content + text,
-        };
-      } else {
-        updated.push({ role, content: text });
+          text,
+          completedTurnsRef.current[role]
+        );
+
+        completedTurnsRef.current[role] = false;
+        transcriptRef.current = updated;
+
+        setMessages(updated);
       }
 
-      transcriptRef.current = updated;
-      setMessages(updated);
+      if (finished) {
+        completedTurnsRef.current[role] = true;
+      }
     },
     []
   );
@@ -184,6 +231,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
       if (
         !runningRef.current ||
+        finalizingRef.current ||
         !context ||
         context.state === "closed"
       ) {
@@ -247,22 +295,138 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     []
   );
 
+  const finishInterview = useCallback(() => {
+    if (!runningRef.current) return;
+
+    cleanup();
+
+    setMessages([...transcriptRef.current]);
+    setStatus("ended");
+  }, [cleanup]);
+
+  const finishAudioInput = useCallback(() => {
+    if (
+      !runningRef.current ||
+      !finalizingRef.current ||
+      audioInputEndedRef.current
+    ) {
+      return;
+    }
+
+    audioInputEndedRef.current = true;
+
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+
+    const worklet = workletRef.current;
+    const microphone = microphoneRef.current;
+    const silentOutput = silentOutputRef.current;
+    const input = inputContextRef.current;
+
+    workletRef.current = null;
+    microphoneRef.current = null;
+    silentOutputRef.current = null;
+    inputContextRef.current = null;
+
+    safelyDisposeWorklet(worklet);
+    safelyDisconnect(microphone);
+    safelyDisconnect(silentOutput);
+    safelyCloseAudioContext(input);
+
+    try {
+      sessionRef.current?.sendRealtimeInput({
+        audioStreamEnd: true,
+      });
+    } catch {
+      finishInterview();
+    }
+  }, [finishInterview]);
+
   const stop = useCallback(() => {
-  if (startedAtRef.current > 0) {
+    if (
+      !runningRef.current ||
+      finalizingRef.current ||
+      startedAtRef.current <= 0
+    ) {
+      return;
+    }
+
+    const generation = generationRef.current;
+
+    finalizingRef.current = true;
+    audioInputEndedRef.current = false;
+
     setElapsed(
-      Math.floor(
-        (Date.now() - startedAtRef.current) / 1000
+      Math.max(
+        0,
+        Math.floor(
+          (Date.now() - startedAtRef.current) / 1000
+        )
       )
     );
 
     startedAtRef.current = 0;
-  }
 
-  cleanup();
-  setStatus("ended");
+    setStatus("finalizing");
 
-  return [...transcriptRef.current];
-}, [cleanup]);
+    // Release physical microphone access immediately.
+    const stream = streamRef.current;
+    streamRef.current = null;
+
+    safelyStopStream(stream);
+
+    // Prevent further AI audio playback.
+    stopPlayback();
+
+    const output = outputContextRef.current;
+    outputContextRef.current = null;
+
+    safelyCloseAudioContext(output);
+
+    // Disconnect the microphone while keeping the
+    // worklet alive briefly to flush buffered samples.
+    safelyDisconnect(microphoneRef.current);
+    microphoneRef.current = null;
+
+    const isCurrentFinalization = () =>
+      runningRef.current &&
+      finalizingRef.current &&
+      generationRef.current === generation;
+
+    // Bound the entire shutdown process.
+    finalizationTimerRef.current = setTimeout(() => {
+      if (!isCurrentFinalization()) return;
+
+      finishInterview();
+    }, 3000);
+
+    const worklet = workletRef.current;
+
+    if (!worklet || mutedRef.current) {
+      finishAudioInput();
+      return;
+    }
+
+    flushTimerRef.current = setTimeout(() => {
+      if (!isCurrentFinalization()) return;
+
+      finishAudioInput();
+    }, 250);
+
+    try {
+      worklet.port.postMessage({
+        type: "flush",
+      });
+    } catch {
+      finishAudioInput();
+    }
+  }, [
+    stopPlayback,
+    finishAudioInput,
+    finishInterview,
+  ]);
 
   const start = useCallback(async (voiceConsent: boolean) => {
     if (voiceConsent !== true) {
@@ -287,6 +451,11 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     runningRef.current = true;
     mutedRef.current = false;
     transcriptRef.current = [];
+
+    completedTurnsRef.current = {
+      user: false,
+      assistant: false,
+    };
     startedAtRef.current = 0;
 
     setStatus("connecting");
@@ -495,9 +664,29 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
         silentOutput.connect(inputContext.destination);
 
         worklet.port.onmessage = (
-          event: MessageEvent<Float32Array>
+          event: MessageEvent<
+            Float32Array | { type: "flush-complete" }
+          >
         ) => {
-          if (!isCurrent() || mutedRef.current) return;
+          if (!isCurrent()) return;
+
+          if (!(event.data instanceof Float32Array)) {
+            if (
+              event.data?.type === "flush-complete" &&
+              finalizingRef.current
+            ) {
+              finishAudioInput();
+            }
+
+            return;
+          }
+
+          if (
+            mutedRef.current ||
+            audioInputEndedRef.current
+          ) {
+            return;
+          }
 
           try {
             const samples = resampleAudio(
@@ -562,17 +751,19 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
               stopPlayback();
             }
 
-            if (content.inputTranscription?.text) {
+            if (content.inputTranscription) {
               appendTranscript(
                 "user",
-                content.inputTranscription.text
+                content.inputTranscription.text,
+                content.inputTranscription.finished === true
               );
             }
 
-            if (content.outputTranscription?.text) {
+            if (content.outputTranscription) {
               appendTranscript(
                 "assistant",
-                content.outputTranscription.text
+                content.outputTranscription.text,
+                content.outputTranscription.finished === true
               );
             }
 
@@ -610,7 +801,20 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
             }
 
             if (event.code === 1000) {
-              stop();
+              if (startedAtRef.current > 0) {
+                setElapsed(
+                  Math.max(
+                    0,
+                    Math.floor(
+                      (Date.now() - startedAtRef.current) / 1000
+                    )
+                  )
+                );
+
+                startedAtRef.current = 0;
+              }
+
+              finishInterview();
             } else {
               fail(
                 `Voice connection closed (${event.code}). Your available transcript has been preserved.`
@@ -649,7 +853,8 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     cleanup,
     playAudio,
     stopPlayback,
-    stop,
+    finishAudioInput,
+    finishInterview,
     clearStartupTimer,
   ]);
 
@@ -684,7 +889,11 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   }, [cleanup]);
 
   const cancelConnection = useCallback(() => {
-    if (!runningRef.current || startedAtRef.current > 0) {
+    if (
+      !runningRef.current ||
+      finalizingRef.current ||
+      startedAtRef.current > 0
+    ) {
       return;
     }
 
@@ -693,6 +902,11 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     startedAtRef.current = 0;
     mutedRef.current = false;
     transcriptRef.current = [];
+
+    completedTurnsRef.current = {
+      user: false,
+      assistant: false,
+    };
 
     setElapsed(0);
     setMuted(false);

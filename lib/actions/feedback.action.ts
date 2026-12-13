@@ -1,4 +1,4 @@
-
+﻿
 "use server";
 
 import { randomUUID } from "node:crypto";
@@ -9,6 +9,7 @@ import { db } from "@/firebase/admin";
 import { assertAccountWritable } from "@/lib/account-guard";
 import { getCurrentUser } from "@/lib/actions/auth.action";
 import { getFeedbackModel } from "@/lib/ai";
+import { validateTranscript } from "@/lib/transcript";
 
 import {
   feedbackCategories,
@@ -45,30 +46,14 @@ export async function completeInterview(
     durationSeconds,
   } = parsed.data;
 
-  const candidateAnswers = transcript.filter(
-    (message) => message.role === "user"
-  );
+  const validation = validateTranscript(transcript);
 
-  const answerLength = candidateAnswers.reduce(
-    (total, message) => total + message.content.length,
-    0
-  );
-
-  if (answerLength < 20) {
+  if (!validation.valid) {
     return {
       success: false,
-      error: "Please answer at least one interview question before requesting feedback.",
-    };
-  }
-
-  const transcriptSize = new TextEncoder().encode(
-    JSON.stringify(transcript)
-  ).length;
-
-  if (transcriptSize > 150000) {
-    return {
-      success: false,
-      error: "The interview transcript is too large.",
+      error:
+        validation.error ||
+        "Invalid interview transcript.",
     };
   }
 

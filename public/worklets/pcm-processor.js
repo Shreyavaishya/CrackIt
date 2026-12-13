@@ -1,13 +1,35 @@
-
-class PCMProcessor extends AudioWorkletProcessor {
+﻿class PCMProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
 
     this.buffer = new Float32Array(2048);
     this.offset = 0;
+    this.finalized = false;
+
+    this.port.onmessage = (event) => {
+      if (event.data?.type !== "flush") return;
+
+      if (!this.finalized) {
+        this.finalized = true;
+
+        if (this.offset > 0) {
+          this.port.postMessage(
+            this.buffer.slice(0, this.offset)
+          );
+
+          this.offset = 0;
+        }
+      }
+
+      this.port.postMessage({
+        type: "flush-complete",
+      });
+    };
   }
 
   process(inputs) {
+    if (this.finalized) return true;
+
     const input = inputs[0]?.[0];
 
     if (!input) return true;
