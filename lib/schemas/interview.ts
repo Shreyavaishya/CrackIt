@@ -82,3 +82,12 @@ export type InterviewConfig = z.infer<
 export type InterviewContext = z.infer<
   typeof interviewContextSchema
 >;
+
+export const interviewGenerationRequestSchema = z.object({
+  requestId: z.uuid(),
+  config: interviewConfigSchema,
+});
+
+export type InterviewGenerationRequest = z.infer<
+  typeof interviewGenerationRequestSchema
+>;

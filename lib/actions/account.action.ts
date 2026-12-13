@@ -11,6 +11,7 @@ const OWNED_COLLECTIONS = [
   "liveUsage",
   "feedbackUsage",
   "interviewGenerationUsage",
+  "interviewGenerationRequests",
 ] as const;
 
 const BATCH_SIZE = 100;
@@ -218,4 +219,3 @@ async function processAccountDeletion(
     } as const;
   }
 }
-

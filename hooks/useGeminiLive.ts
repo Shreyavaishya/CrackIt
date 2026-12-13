@@ -587,6 +587,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
         body: JSON.stringify({
           interviewId,
           voiceConsent,
+          startupRequestId: crypto.randomUUID(),
         }),
       });
 
@@ -1009,7 +1010,13 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     };
   }, [cleanup]);
 
+  const isSessionRunning = useCallback(
+    () => runningRef.current,
+    []
+  );
+
   return {
+    isSessionRunning,
     status,
     error,
     muted,

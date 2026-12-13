@@ -71,8 +71,41 @@ export async function deleteInterview(interviewId: string) {
         tx.get(feedbackQuery),
       ]);
 
-      if (attempts.size + reports.size > 449) {
+      const generationRequestId =
+        interview.data()?.generationRequestId;
+
+      const generationRequestRef =
+        typeof generationRequestId === "string" &&
+        z.uuid().safeParse(generationRequestId).success
+          ? db
+              .collection("interviewGenerationRequests")
+              .doc(`${user.id}_${generationRequestId}`)
+          : null;
+
+      const generationRequest = generationRequestRef
+        ? await tx.get(generationRequestRef)
+        : null;
+
+      if (
+        generationRequest?.exists &&
+        (
+          generationRequest.data()?.userId !== user.id ||
+          generationRequest.data()?.interviewId !== parsed.data
+        )
+      ) {
+        return "denied";
+      }
+
+      if (attempts.size + reports.size > 448) {
         return "too-large";
+      }
+
+      if (generationRequestRef) {
+        tx.set(generationRequestRef, {
+          userId: user.id,
+          status: "deleted",
+          deletedAt: new Date().toISOString(),
+        });
       }
 
       for (const attempt of attempts.docs) {
@@ -300,17 +333,29 @@ export async function deleteAllInterviews(
         .where("userId", "==", user.id)
         .limit(450);
 
-      const [interviews, attempts, reports] =
+      const generationRequestsQuery = db
+        .collection("interviewGenerationRequests")
+        .where("userId", "==", user.id)
+        .where("status", "in", [
+          "processing",
+          "failed",
+          "completed",
+        ])
+        .limit(450);
+
+      const [interviews, attempts, reports, generationRequests] =
         await Promise.all([
           tx.get(interviewsQuery),
           tx.get(attemptsQuery),
           tx.get(feedbackQuery),
+          tx.get(generationRequestsQuery),
         ]);
 
       const total =
         interviews.size +
         attempts.size +
-        reports.size;
+        reports.size +
+        generationRequests.size;
 
       // Keep the operation within a conservative
       // transaction write limit.
@@ -328,6 +373,14 @@ export async function deleteAllInterviews(
 
       for (const report of reports.docs) {
         tx.delete(report.ref);
+      }
+
+      for (const request of generationRequests.docs) {
+        tx.set(request.ref, {
+          userId: user.id,
+          status: "deleted",
+          deletedAt: new Date().toISOString(),
+        });
       }
 
       tx.update(userRef, {
@@ -370,5 +423,3 @@ export async function deleteAllInterviews(
     } as const;
   }
 }
-
-

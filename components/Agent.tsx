@@ -122,6 +122,7 @@ export default function Agent({
     start,
     stop,
     cancelConnection,
+    isSessionRunning,
     toggleMute,
   } = useGeminiLive(interviewId, initialDuration);
 
@@ -348,6 +349,7 @@ export default function Agent({
 
   const handleStart = () => {
     if (
+      isSessionRunning() ||
       !voiceConsent ||
       !isOnline ||
       !recoveryReady ||

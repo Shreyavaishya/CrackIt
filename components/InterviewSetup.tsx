@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
@@ -26,6 +26,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import InterviewPersonalization from "@/components/InterviewPersonalization";
 import { generateInterview } from "@/lib/actions/interview.action";
+import { serializeGenerationConfig } from "@/lib/interview-generation";
+import { withRequestTimeout, RequestTimeoutError } from "@/lib/request-timeout";
 import {
   interviewConfigSchema,
   type InterviewConfig,
@@ -204,12 +206,25 @@ export default function InterviewSetup() {
     setTopicError("");
   }
 
+  const generationRequestRef = useRef<{
+    requestId: string;
+    configuration: string;
+  } | null>(null);
+
+  const generationCompletedRef = useRef(false);
+
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
 
-    if (submitting.current || isExtracting) return;
+    if (
+      submitting.current ||
+      generationCompletedRef.current ||
+      isExtracting
+    ) {
+      return;
+    }
 
     if (!aiProcessingConsent) {
       setError("Please agree to AI data processing before continuing.");
@@ -244,7 +259,25 @@ export default function InterviewSetup() {
     setIsGenerating(true);
 
     try {
-      const result = await generateInterview(parsed.data);
+      const configuration = serializeGenerationConfig(parsed.data);
+
+      if (
+        !generationRequestRef.current ||
+        generationRequestRef.current.configuration !== configuration
+      ) {
+        generationRequestRef.current = {
+          requestId: crypto.randomUUID(),
+          configuration,
+        };
+      }
+
+      const result = await withRequestTimeout(
+        generateInterview({
+          requestId: generationRequestRef.current.requestId,
+          config: parsed.data,
+        }),
+        120_000
+      );
 
       if (!result.success) {
         setError(result.error);
@@ -252,13 +285,18 @@ export default function InterviewSetup() {
         return;
       }
 
+      generationCompletedRef.current = true;
+      generationRequestRef.current = null;
+
       toast.success("Your interview is ready.");
 
       router.push(`/interview/${result.interviewId}`);
       router.refresh();
-    } catch {
+    } catch (cause) {
       const message =
-        "Something went wrong. Please try again.";
+        cause instanceof RequestTimeoutError
+          ? "Interview generation is taking longer than expected. Try again with the same configuration to recover your request."
+          : "Something went wrong. Please try again.";
 
       setError(message);
       toast.error(message);

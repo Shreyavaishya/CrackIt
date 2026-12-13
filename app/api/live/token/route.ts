@@ -1,6 +1,7 @@
-
+﻿
 import { Modality } from "@google/genai";
 import { z } from "zod";
+import { evaluateLiveRequest } from "@/lib/live-request";
 import { interviewContextSchema } from "@/lib/schemas/interview";
 
 import { db } from "@/firebase/admin";
@@ -14,6 +15,7 @@ import {
 export const runtime = "nodejs";
 
 const requestSchema = z.object({
+  startupRequestId: z.uuid(),
   voiceConsent: z.literal(true),
   interviewId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
 });
@@ -97,16 +99,23 @@ export async function POST(request: Request) {
       }
 
       const snapshot = await tx.get(usageRef);
-      const count = Number(snapshot.data()?.count ?? 0);
 
-      if (count >= 10) return false;
+      const decision = evaluateLiveRequest(
+        snapshot.data(),
+        parsed.data.startupRequestId
+      );
+
+      if (decision.status !== "allowed") {
+        return decision.status;
+      }
 
       tx.set(
         usageRef,
         {
           userId: user.id,
           date: today,
-          count: count + 1,
+          count: decision.count,
+          startupRequestIds: decision.startupRequestIds,
         },
         { merge: true }
       );
@@ -119,10 +128,20 @@ export async function POST(request: Request) {
         },
       });
 
-      return true;
+      return "allowed" as const;
     });
 
-    if (!allowed) {
+    if (allowed === "duplicate") {
+      return Response.json(
+        {
+          error:
+            "This voice startup request has already been used. Please start a new session.",
+        },
+        { status: 409 }
+      );
+    }
+
+    if (allowed === "limited") {
       return Response.json(
         { error: "Daily voice session limit reached." },
         { status: 429 }

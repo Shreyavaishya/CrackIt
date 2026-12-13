@@ -1,4 +1,4 @@
-"use server";
+﻿"use server";
 
 import { generateText, Output } from "ai";
 import { revalidatePath } from "next/cache";
@@ -7,12 +7,20 @@ import { db } from "@/firebase/admin";
 import { assertAccountWritable } from "@/lib/account-guard";
 import { getCurrentUser } from "@/lib/actions/auth.action";
 import { getInterviewModel } from "@/lib/ai";
+import { markGenerationFailed } from "@/lib/generation-cleanup";
+
+import { createHash, randomUUID } from "node:crypto";
 
 import {
-  interviewConfigSchema,
+  interviewGenerationRequestSchema,
   personalizedInterviewSchema,
-  type InterviewConfig,
+  type InterviewGenerationRequest,
 } from "@/lib/schemas/interview";
+
+import {
+  isGenerationLeaseActive,
+  serializeGenerationConfig,
+} from "@/lib/interview-generation";
 
 const questionCounts = {
   10: 4,
@@ -22,8 +30,15 @@ const questionCounts = {
 } as const;
 
 export async function generateInterview(
-  input: InterviewConfig
+  input: InterviewGenerationRequest
 ) {
+  let activeClaim: {
+    userId: string;
+    requestId: string;
+    claimId: string;
+    historyVersion: number;
+  } | null = null;
+
   try {
     const user = await getCurrentUser();
 
@@ -34,7 +49,7 @@ export async function generateInterview(
       } as const;
     }
 
-    const parsed = interviewConfigSchema.safeParse(input);
+    const parsed = interviewGenerationRequestSchema.safeParse(input);
 
     if (!parsed.success) {
       return {
@@ -43,7 +58,7 @@ export async function generateInterview(
       } as const;
     }
 
-    const config = parsed.data;
+    const { requestId, config } = parsed.data;
     const questionCount = questionCounts[config.duration];
 
     const resumeText = config.resumeText?.trim() ?? "";
@@ -54,22 +69,95 @@ export async function generateInterview(
     const hasJobDescription = jobDescription.length > 0;
     const personalized = hasResume || hasJobDescription;
 
-    // Limit generation requests per authenticated user.
+    const fingerprint = createHash("sha256")
+      .update(serializeGenerationConfig(config))
+      .digest("hex");
+
+    const claimId = randomUUID();
+
+    const requestRef = db
+      .collection("interviewGenerationRequests")
+      .doc(`${user.id}_${requestId}`);
+
+    const interviewRef = db.collection("interviews").doc();
+
     const today = new Date().toISOString().slice(0, 10);
 
     const usageRef = db
       .collection("interviewGenerationUsage")
       .doc(`${user.id}_${today}`);
 
-    const generationVersion = await db.runTransaction(async (tx) => {
-      const historyVersion = await assertAccountWritable(tx, user.id);
+    const claim = await db.runTransaction(async (tx) => {
+      const historyVersion = await assertAccountWritable(
+        tx,
+        user.id
+      );
 
-      const snapshot = await tx.get(usageRef);
-      const count = Number(snapshot.data()?.count ?? 0);
+      const existing = await tx.get(requestRef);
+      const data = existing.data();
+
+      if (existing.exists) {
+        if (
+          !data ||
+          data.userId !== user.id ||
+          data.historyVersion !== historyVersion ||
+          data.status === "deleted"
+        ) {
+          return { status: "unavailable" } as const;
+        }
+
+        if (data.fingerprint !== fingerprint) {
+          return { status: "mismatch" } as const;
+        }
+
+        if (data.status === "completed") {
+          if (
+            typeof data.interviewId !== "string" ||
+            !/^[a-zA-Z0-9_-]{1,128}$/.test(data.interviewId)
+          ) {
+            return { status: "unavailable" } as const;
+          }
+
+          const saved = await tx.get(
+            db.collection("interviews").doc(data.interviewId)
+          );
+
+          if (
+            !saved.exists ||
+            saved.data()?.userId !== user.id
+          ) {
+            return { status: "unavailable" } as const;
+          }
+
+          return {
+            status: "completed",
+            interviewId: saved.id,
+          } as const;
+        }
+
+        if (
+          data.status === "processing" &&
+          isGenerationLeaseActive(data.updatedAt)
+        ) {
+          return { status: "processing" } as const;
+        }
+
+        if (
+          data.status !== "processing" &&
+          data.status !== "failed"
+        ) {
+          return { status: "unavailable" } as const;
+        }
+      }
+
+      const usage = await tx.get(usageRef);
+      const count = Number(usage.data()?.count ?? 0);
 
       if (count >= 10) {
-        return null;
+        return { status: "limited" } as const;
       }
+
+      const now = new Date().toISOString();
 
       tx.set(
         usageRef,
@@ -81,16 +169,56 @@ export async function generateInterview(
         { merge: true }
       );
 
-      return historyVersion;
+      tx.set(requestRef, {
+        userId: user.id,
+        requestId,
+        fingerprint,
+        claimId,
+        historyVersion,
+        status: "processing",
+        createdAt: data?.createdAt ?? now,
+        updatedAt: now,
+      });
+
+      return {
+        status: "claimed",
+        historyVersion,
+      } as const;
     });
 
-    if (generationVersion === null) {
+    if (claim.status === "completed") {
       return {
-        success: false,
-        error:
-          "Daily interview generation limit reached. Please try again tomorrow (UTC).",
+        success: true,
+        interviewId: claim.interviewId,
       } as const;
     }
+
+    if (claim.status !== "claimed") {
+      const errors = {
+        processing:
+          "Your interview is already being generated. Please wait and try again.",
+        limited:
+          "Daily interview generation limit reached. Please try again tomorrow (UTC).",
+        mismatch:
+          "This request belongs to a different interview configuration.",
+        unavailable:
+          "This generation request is no longer available.",
+      };
+
+      return {
+        success: false,
+        error: errors[claim.status],
+      } as const;
+    }
+
+    const generationVersion = claim.historyVersion;
+
+    activeClaim = {
+      userId: user.id,
+      requestId,
+      claimId,
+      historyVersion: generationVersion,
+    };
 
     const { output } = await generateText({
       model: getInterviewModel(),
@@ -181,14 +309,21 @@ export async function generateInterview(
     ];
 
     if (questions.length !== questionCount) {
+      await markGenerationFailed(
+        user.id,
+        requestId,
+        claimId,
+        generationVersion
+      );
+
+      activeClaim = null;
+
       return {
         success: false,
         error:
           "The generated questions were incomplete. Please try again.",
       } as const;
     }
-
-    const interviewRef = db.collection("interviews").doc();
 
     await db.runTransaction(async (tx) => {
       await assertAccountWritable(
@@ -197,8 +332,24 @@ export async function generateInterview(
         generationVersion
       );
 
-      tx.set(interviewRef, {
+      const request = await tx.get(requestRef);
+      const requestData = request.data();
+
+      if (
+        !request.exists ||
+        !requestData ||
+        requestData.userId !== user.id ||
+        requestData.claimId !== claimId ||
+        requestData.historyVersion !== generationVersion ||
+        requestData.fingerprint !== fingerprint ||
+        requestData.status !== "processing"
+      ) {
+        throw new Error("Generation claim is no longer valid.");
+      }
+
+      tx.create(interviewRef, {
         userId: user.id,
+        generationRequestId: requestId,
         role: config.role,
         level: config.level,
         type: config.type,
@@ -227,7 +378,16 @@ export async function generateInterview(
         status: "ready",
         createdAt: new Date().toISOString(),
       });
+
+      tx.update(requestRef, {
+        status: "completed",
+        interviewId: interviewRef.id,
+        updatedAt: new Date().toISOString(),
+        completedAt: new Date().toISOString(),
+      });
     });
+
+    activeClaim = null;
 
     revalidatePath("/dashboard");
 
@@ -236,6 +396,15 @@ export async function generateInterview(
       interviewId: interviewRef.id,
     } as const;
   } catch (error) {
+    if (activeClaim) {
+      await markGenerationFailed(
+        activeClaim.userId,
+        activeClaim.requestId,
+        activeClaim.claimId,
+        activeClaim.historyVersion
+      );
+    }
+
     console.error(
       "Interview generation failed:",
       error instanceof Error ? error.name : "UnknownError"
