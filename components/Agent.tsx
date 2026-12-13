@@ -1,6 +1,11 @@
 ﻿
 "use client";
 
+import {
+  withRequestTimeout,
+  RequestTimeoutError,
+} from "@/lib/request-timeout";
+
 import { prepareTranscript, validateTranscript } from "@/lib/transcript";
 
 import {
@@ -222,8 +227,9 @@ export default function Agent({
     setFeedbackError("");
 
     try {
-      const result = await completeInterview(
-        requestRef.current
+      const result = await withRequestTimeout(
+        completeInterview(requestRef.current),
+        120000
       );
 
       if (!result.success || !result.feedbackId) {
@@ -252,7 +258,9 @@ export default function Agent({
       );
     } catch (cause) {
       setFeedbackError(
-        cause instanceof Error
+        cause instanceof RequestTimeoutError
+          ? "Feedback is taking longer than expected. We will check whether your report has been saved."
+          : cause instanceof Error
           ? cause.message
           : "Unable to generate feedback. Please try again."
       );
@@ -291,10 +299,13 @@ export default function Agent({
     setFeedbackError("");
 
     try {
-      const result = await retrySavedFeedback({
-        interviewId,
-        attemptId: pendingAttemptId,
-      });
+      const result = await withRequestTimeout(
+        retrySavedFeedback({
+          interviewId,
+          attemptId: pendingAttemptId,
+        }),
+        120000
+      );
 
       if (!result.success || !result.feedbackId) {
         throw new Error(
@@ -321,7 +332,9 @@ export default function Agent({
       );
     } catch (cause) {
       setFeedbackError(
-        cause instanceof Error
+        cause instanceof RequestTimeoutError
+          ? "Feedback is taking longer than expected. We will check whether your report has been saved."
+          : cause instanceof Error
           ? cause.message
           : "Unable to recover feedback. Please try again."
       );
@@ -611,12 +624,22 @@ export default function Agent({
             )}
 
             {(recovery.status === "deleted" ||
+              recovery.status === "paused" ||
+              recovery.status === "error" ||
               (recovery.status === "not-found" && !canGenerate)) &&
               !generating && (
                 <Button
                   variant="outline"
                   className="w-full"
                   onClick={() => {
+                    const confirmed = window.confirm(
+                      "Dismiss this recovery session? Saved server data will not be deleted, but you may lose access to this unfinished attempt. Feedback processing may continue in the background."
+                    );
+
+                    if (!confirmed) {
+                      return;
+                    }
+
                     clearPendingFeedback(
                       userId,
                       interviewId,
@@ -624,9 +647,13 @@ export default function Agent({
                     );
 
                     setPendingAttemptId(null);
-                    setFeedbackStatus("idle");
+                    setFeedbackStatus("error");
                     setFeedbackError("");
                     requestRef.current = null;
+                    attemptIdRef.current = null;
+                    submittedRef.current = true;
+
+                    router.replace("/dashboard");
                   }}
                 >
                   Dismiss recovery

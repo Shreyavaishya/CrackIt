@@ -77,6 +77,7 @@ export default async function InterviewDetails({
       )}
 
       <Agent
+        key={`${user.id}:${id}`}
         interviewId={id}
         userId={user.id}
         userName={user.name}
