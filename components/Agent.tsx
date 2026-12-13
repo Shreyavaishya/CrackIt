@@ -35,6 +35,13 @@ import { Button } from "@/components/ui/button";
 import { useGeminiLive } from "@/hooks/useGeminiLive";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { completeInterview } from "@/lib/actions/feedback.action";
+import { retrySavedFeedback } from "@/lib/actions/feedback-recovery.action";
+import { useFeedbackRecovery } from "@/hooks/useFeedbackRecovery";
+import {
+  savePendingFeedback,
+  getPendingFeedback,
+  clearPendingFeedback,
+} from "@/lib/feedback-recovery.client";
 import type { FeedbackRequest } from "@/lib/schemas/feedback";
 
 type FeedbackStatus =
@@ -87,10 +94,12 @@ function Waveform({ speaking }: { speaking: boolean }) {
 
 export default function Agent({
   interviewId,
+  userId,
   userName,
   initialDuration = 15,
 }: {
   interviewId: string;
+  userId: string;
   userName: string;
   initialDuration?: number;
 }) {
@@ -118,6 +127,32 @@ export default function Agent({
 
   const [feedbackError, setFeedbackError] = useState("");
   const [feedbackId, setFeedbackId] = useState("");
+
+  const [pendingAttemptId, setPendingAttemptId] =
+    useState<string | null>(null);
+
+  const [recoveryReady, setRecoveryReady] =
+    useState(false);
+
+  const recovery = useFeedbackRecovery(
+    interviewId,
+    pendingAttemptId,
+    recoveryReady && feedbackStatus !== "generating"
+  );
+
+  const refreshRecovery = recovery.refresh;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setPendingAttemptId(
+        getPendingFeedback(userId, interviewId)
+      );
+
+      setRecoveryReady(true);
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [userId, interviewId]);
 
   const attemptIdRef = useRef<string | null>(null);
   const submittingRef = useRef(false);
@@ -173,6 +208,16 @@ export default function Agent({
 
     submittingRef.current = true;
 
+    const pendingId = requestRef.current.attemptId;
+
+    savePendingFeedback(
+      userId,
+      interviewId,
+      pendingId
+    );
+
+    setPendingAttemptId(pendingId);
+
     setFeedbackStatus("generating");
     setFeedbackError("");
 
@@ -188,6 +233,14 @@ export default function Agent({
       }
 
       submittedRef.current = true;
+
+      clearPendingFeedback(
+        userId,
+        interviewId,
+        pendingId
+      );
+
+      setPendingAttemptId(null);
 
       setFeedbackId(result.feedbackId);
       setFeedbackStatus("completed");
@@ -209,6 +262,7 @@ export default function Agent({
       submittingRef.current = false;
     }
   }, [
+    userId,
     interviewId,
     messages,
     elapsed,
@@ -217,10 +271,74 @@ export default function Agent({
     router,
   ]);
 
+  const handleRecoverFeedback = async () => {
+    if (
+      !pendingAttemptId ||
+      !isOnline ||
+      !recovery.canRetry ||
+      submittingRef.current ||
+      submittedRef.current ||
+      active ||
+      connecting ||
+      finalizing
+    ) {
+      return;
+    }
+
+    submittingRef.current = true;
+
+    setFeedbackStatus("generating");
+    setFeedbackError("");
+
+    try {
+      const result = await retrySavedFeedback({
+        interviewId,
+        attemptId: pendingAttemptId,
+      });
+
+      if (!result.success || !result.feedbackId) {
+        throw new Error(
+          result.error || "Unable to recover feedback."
+        );
+      }
+
+      submittedRef.current = true;
+
+      clearPendingFeedback(
+        userId,
+        interviewId,
+        pendingAttemptId
+      );
+
+      setPendingAttemptId(null);
+      setFeedbackId(result.feedbackId);
+      setFeedbackStatus("completed");
+
+      router.push(
+        `/interview/${interviewId}/feedback?attempt=${encodeURIComponent(
+          result.feedbackId
+        )}`
+      );
+    } catch (cause) {
+      setFeedbackError(
+        cause instanceof Error
+          ? cause.message
+          : "Unable to recover feedback. Please try again."
+      );
+
+      setFeedbackStatus("error");
+      refreshRecovery();
+    } finally {
+      submittingRef.current = false;
+    }
+  };
+
   const handleStart = () => {
     if (
       !voiceConsent ||
       !isOnline ||
+      !recoveryReady ||
+      Boolean(pendingAttemptId) ||
       startingRef.current ||
       submittingRef.current ||
       active ||
@@ -314,6 +432,227 @@ export default function Agent({
         : status === "error"
           ? "Connection unavailable"
           : "Waiting to begin";
+
+  if (!recoveryReady) {
+    return (
+      <div
+        role="status"
+        className="flex min-h-48 items-center justify-center gap-3 rounded-xl border border-border bg-card p-6"
+      >
+        <Loader2 className="size-5 animate-spin text-primary" />
+        <span className="text-sm text-muted-foreground">
+          Checking previous interview session...
+        </span>
+      </div>
+    );
+  }
+
+  if (pendingAttemptId && !active && !connecting && !finalizing) {
+    const recoveryBusy =
+      generating ||
+      recovery.isChecking ||
+      recovery.status === "idle";
+
+    const recoveryReportUrl = recovery.feedbackId
+      ? `/interview/${interviewId}/feedback?attempt=${encodeURIComponent(
+          recovery.feedbackId
+        )}`
+      : "";
+
+    return (
+      <section className="mx-auto max-w-xl space-y-4">
+        <div className="rounded-2xl border border-border bg-card p-6 sm:p-8">
+          <div className="flex flex-col items-center text-center">
+            <div className="mb-5 flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              {recoveryBusy ? (
+                <Loader2 className="size-7 animate-spin" />
+              ) : recovery.isCompleted ? (
+                <CheckCircle2 className="size-7" />
+              ) : (
+                <RefreshCw className="size-7" />
+              )}
+            </div>
+
+            <h2 className="text-xl font-semibold tracking-tight">
+              {generating
+                ? "Preparing your feedback"
+                : recovery.isCompleted
+                  ? "Your feedback is ready"
+                  : recoveryBusy
+                    ? "Checking your interview"
+                    : "Recover your interview"}
+            </h2>
+
+            <p
+              role="status"
+              aria-live="polite"
+              className="mt-3 max-w-sm text-sm leading-relaxed text-muted-foreground"
+            >
+              {generating
+                ? "Your answers are being analyzed. You can return to this interview if the request is interrupted."
+                : recovery.status === "processing"
+                  ? "Your feedback is still being generated. We will check its status automatically."
+                  : recovery.isCompleted
+                    ? "Your performance report has been saved successfully."
+                    : recovery.canRetry
+                      ? "Your saved interview can be analyzed again without restarting the microphone."
+                      : recovery.status === "not-found"
+                        ? "No saved attempt was found on the server."
+                        : recovery.status === "deleted"
+                          ? "This interview attempt has been deleted."
+                          : recovery.error ||
+                            "Checking the status of your previous attempt."}
+            </p>
+          </div>
+
+          <div className="mt-6 space-y-3 rounded-xl border border-border bg-background p-4 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-muted-foreground">
+                Microphone
+              </span>
+              <span className="flex items-center gap-2 font-medium">
+                <MicOff className="size-4" />
+                Off
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-muted-foreground">
+                Feedback status
+              </span>
+              <span className="font-medium">
+                {generating
+                  ? "Generating"
+                  : recovery.isCompleted
+                    ? "Completed"
+                    : recovery.canRetry
+                      ? "Ready to retry"
+                      : recovery.status === "processing"
+                        ? "Processing"
+                        : recovery.status === "deleted"
+                          ? "Deleted"
+                          : recovery.status === "not-found"
+                            ? "Not saved"
+                            : recovery.status === "paused"
+                              ? "Paused"
+                              : recovery.status === "error"
+                                ? "Unavailable"
+                                : "Checking"}
+              </span>
+            </div>
+          </div>
+
+          {!isOnline && (
+            <div className="mt-4 flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-sm">
+              <WifiOff className="size-4 shrink-0" />
+              You are offline. Reconnect to continue.
+            </div>
+          )}
+
+          {feedbackError && !generating && (
+            <p
+              role="alert"
+              className="mt-4 rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive"
+            >
+              {feedbackError}
+            </p>
+          )}
+
+          <div className="mt-6 flex flex-col gap-3">
+            {generating ? (
+              <Button disabled className="w-full">
+                <Loader2 className="mr-2 size-4 animate-spin" />
+                Generating feedback...
+              </Button>
+            ) : recovery.isCompleted && recoveryReportUrl ? (
+              <Button asChild className="w-full">
+                <Link
+                  href={recoveryReportUrl}
+                  onClick={() => {
+                    clearPendingFeedback(
+                      userId,
+                      interviewId,
+                      pendingAttemptId
+                    );
+                  }}
+                >
+                  <ClipboardCheck className="mr-2 size-4" />
+                  View feedback report
+                </Link>
+              </Button>
+            ) : recovery.canRetry ? (
+              <Button
+                className="w-full"
+                disabled={!isOnline}
+                onClick={() => void handleRecoverFeedback()}
+              >
+                <RefreshCw className="mr-2 size-4" />
+                Retry saved feedback
+              </Button>
+            ) : recovery.status === "not-found" && canGenerate ? (
+              <Button
+                className="w-full"
+                disabled={!isOnline}
+                onClick={() => void generateFeedback()}
+              >
+                <RefreshCw className="mr-2 size-4" />
+                Submit feedback again
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                className="w-full"
+                disabled={!isOnline || recoveryBusy}
+                onClick={refreshRecovery}
+              >
+                <RefreshCw className="mr-2 size-4" />
+                Check feedback status
+              </Button>
+            )}
+
+            {(recovery.status === "deleted" ||
+              (recovery.status === "not-found" && !canGenerate)) &&
+              !generating && (
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => {
+                    clearPendingFeedback(
+                      userId,
+                      interviewId,
+                      pendingAttemptId
+                    );
+
+                    setPendingAttemptId(null);
+                    setFeedbackStatus("idle");
+                    setFeedbackError("");
+                    requestRef.current = null;
+                  }}
+                >
+                  Dismiss recovery
+                </Button>
+              )}
+
+            <Button
+              asChild
+              variant="ghost"
+              className="w-full"
+            >
+              <Link href="/dashboard">
+                <ArrowLeft className="mr-2 size-4" />
+                Return to dashboard
+              </Link>
+            </Button>
+          </div>
+        </div>
+
+        <p className="text-center text-xs leading-relaxed text-muted-foreground">
+          Recovering feedback does not activate your microphone.
+          Saved answers are processed securely on the server.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section className="space-y-5">

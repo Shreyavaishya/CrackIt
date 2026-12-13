@@ -78,6 +78,7 @@ export default async function InterviewDetails({
 
       <Agent
         interviewId={id}
+        userId={user.id}
         userName={user.name}
         initialDuration={duration}
       />
