@@ -14,6 +14,14 @@ import {
   resampleAudio,
 } from "@/lib/audio/pcm";
 
+import {
+  safelyDisconnect,
+  safelyStopStream,
+  safelyStopSource,
+  safelyDisposeWorklet,
+  safelyCloseAudioContext,
+} from "@/lib/audio/cleanup";
+
 export type LiveStatus =
   | "idle"
   | "connecting"
@@ -46,6 +54,12 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
   const workletRef = useRef<AudioWorkletNode | null>(null);
 
+  const microphoneRef =
+    useRef<MediaStreamAudioSourceNode | null>(null);
+
+  const silentOutputRef =
+    useRef<GainNode | null>(null);
+
   const sourcesRef = useRef<Set<AudioBufferSourceNode>>(
     new Set()
   );
@@ -73,32 +87,60 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   const transcriptRef = useRef<TranscriptMessage[]>([]);
 
   const stopPlayback = useCallback(() => {
-    for (const source of sourcesRef.current) {
-      try {
-        source.stop();
-      } catch {
-        // Already stopped.
-      }
-
-      source.disconnect();
-    }
+    const sources = [...sourcesRef.current];
 
     sourcesRef.current.clear();
     nextPlaybackRef.current = 0;
+
+    for (const source of sources) {
+      safelyStopSource(source);
+    }
+
     setSpeaking(false);
   }, []);
 
   const cleanup = useCallback(() => {
+    // Invalidate callbacks before releasing resources.
     runningRef.current = false;
     generationRef.current += 1;
 
     clearStartupTimer();
 
-    requestControllerRef.current?.abort();
-    requestControllerRef.current = null;
-
+    const controller = requestControllerRef.current;
     const session = sessionRef.current;
+    const stream = streamRef.current;
+    const microphone = microphoneRef.current;
+    const worklet = workletRef.current;
+    const silentOutput = silentOutputRef.current;
+    const input = inputContextRef.current;
+    const output = outputContextRef.current;
+
+    // Detach references before disposal.
+    requestControllerRef.current = null;
     sessionRef.current = null;
+    streamRef.current = null;
+    microphoneRef.current = null;
+    workletRef.current = null;
+    silentOutputRef.current = null;
+    inputContextRef.current = null;
+    outputContextRef.current = null;
+
+    try {
+      controller?.abort();
+    } catch {
+      // Request may already be finished.
+    }
+
+    // Release microphone access immediately.
+    safelyStopStream(stream);
+
+    // Disconnect the input audio graph.
+    safelyDisposeWorklet(worklet);
+    safelyDisconnect(microphone);
+    safelyDisconnect(silentOutput);
+
+    // Stop all queued AI audio.
+    stopPlayback();
 
     try {
       session?.close();
@@ -106,34 +148,10 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
       // Connection may already be closed.
     }
 
-    workletRef.current?.disconnect();
+    safelyCloseAudioContext(input);
 
-    if (workletRef.current) {
-      workletRef.current.port.onmessage = null;
-    }
-
-    workletRef.current = null;
-
-    streamRef.current?.getTracks().forEach((track) => {
-      track.stop();
-    });
-
-    streamRef.current = null;
-
-    stopPlayback();
-
-    const input = inputContextRef.current;
-    const output = outputContextRef.current;
-
-    inputContextRef.current = null;
-    outputContextRef.current = null;
-
-    if (input && input.state !== "closed") {
-      void input.close().catch(() => {});
-    }
-
-    if (output && output.state !== "closed") {
-      void output.close().catch(() => {});
+    if (output !== input) {
+      safelyCloseAudioContext(output);
     }
   }, [stopPlayback, clearStartupTimer]);
 
@@ -162,8 +180,15 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   const playAudio = useCallback(
     (base64: string, mimeType?: string) => {
       const context = outputContextRef.current;
+      const generation = generationRef.current;
 
-      if (!context || context.state === "closed") return;
+      if (
+        !runningRef.current ||
+        !context ||
+        context.state === "closed"
+      ) {
+        return;
+      }
 
       const samples = decodePCM(base64);
 
@@ -199,10 +224,20 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
       setSpeaking(true);
 
       source.onended = () => {
-        source.disconnect();
-        sourcesRef.current.delete(source);
+        source.onended = null;
+        safelyDisconnect(source);
 
-        if (sourcesRef.current.size === 0) {
+        if (
+          !runningRef.current ||
+          generationRef.current !== generation ||
+          outputContextRef.current !== context
+        ) {
+          return;
+        }
+
+        const wasTracked = sourcesRef.current.delete(source);
+
+        if (wasTracked && sourcesRef.current.size === 0) {
           setSpeaking(false);
         }
       };
@@ -322,11 +357,37 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
       });
 
       if (!isCurrent()) {
-        stream.getTracks().forEach((track) => track.stop());
+        safelyStopStream(stream);
         return;
       }
 
       streamRef.current = stream;
+
+      const audioTracks = stream.getAudioTracks();
+
+      if (
+        audioTracks.length === 0 ||
+        audioTracks.every((track) => track.readyState === "ended")
+      ) {
+        fail("No active microphone was found. Check your audio device and try again.");
+        return;
+      }
+
+      for (const track of audioTracks) {
+        track.onended = () => {
+          if (!isCurrent()) return;
+
+          if (
+            audioTracks.every(
+              (audioTrack) => audioTrack.readyState === "ended"
+            )
+          ) {
+            fail(
+              "Microphone access was lost. Reconnect your microphone or restore its permission. Your captured conversation has been preserved."
+            );
+          }
+        };
+      }
 
       const inputContext = new AudioContext();
 
@@ -402,6 +463,8 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
         const microphone =
           inputContext.createMediaStreamSource(stream);
 
+        microphoneRef.current = microphone;
+
         const worklet = new AudioWorkletNode(
           inputContext,
           "pcm-processor"
@@ -409,7 +472,22 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
         workletRef.current = worklet;
 
+        worklet.onprocessorerror = () => {
+          if (!isCurrent()) return;
+
+          fail(
+            "Microphone audio processing stopped unexpectedly. Your captured conversation has been preserved."
+          );
+        };
+
+        worklet.port.onmessageerror = () => {
+          if (!isCurrent()) return;
+
+          fail("Unable to process microphone audio. Please try again.");
+        };
+
         const silentOutput = inputContext.createGain();
+        silentOutputRef.current = silentOutput;
         silentOutput.gain.value = 0;
 
         microphone.connect(worklet);
@@ -421,13 +499,15 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
         ) => {
           if (!isCurrent() || mutedRef.current) return;
 
-          const samples = resampleAudio(
-            event.data,
-            inputContext.sampleRate,
-            16000
-          );
-
           try {
+            const samples = resampleAudio(
+              event.data,
+              inputContext.sampleRate,
+              16000
+            );
+
+            if (!samples.length) return;
+
             session.sendRealtimeInput({
               audio: {
                 data: encodePCM(samples),
@@ -541,7 +621,12 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
       });
 
       if (!isCurrent()) {
-        session.close();
+        try {
+          session.close();
+        } catch {
+          // Outdated session may already be closed.
+        }
+
         return;
       }
 
@@ -617,6 +702,14 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   }, [cleanup]);
 
   const toggleMute = useCallback(() => {
+    if (
+      !runningRef.current ||
+      startedAtRef.current <= 0 ||
+      !streamRef.current
+    ) {
+      return;
+    }
+
     const next = !mutedRef.current;
 
     mutedRef.current = next;
@@ -640,9 +733,22 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   useEffect(() => {
     if (status !== "active") return;
 
+    const generation = generationRef.current;
+
     const timer = window.setInterval(() => {
-      const seconds = Math.floor(
-        (Date.now() - startedAtRef.current) / 1000
+      if (
+        !runningRef.current ||
+        generationRef.current !== generation ||
+        startedAtRef.current <= 0
+      ) {
+        return;
+      }
+
+      const seconds = Math.max(
+        0,
+        Math.floor(
+          (Date.now() - startedAtRef.current) / 1000
+        )
       );
 
       setElapsed(seconds);
@@ -656,7 +762,37 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
   }, [status, duration, stop]);
 
   useEffect(() => {
-    return cleanup;
+    const handlePageHide = () => {
+      if (!runningRef.current) return;
+
+      if (startedAtRef.current > 0) {
+        setElapsed(
+          Math.max(
+            0,
+            Math.floor(
+              (Date.now() - startedAtRef.current) / 1000
+            )
+          )
+        );
+      }
+
+      startedAtRef.current = 0;
+
+      cleanup();
+
+      setError(
+        "The interview was interrupted because you left the page."
+      );
+
+      setStatus("error");
+    };
+
+    window.addEventListener("pagehide", handlePageHide);
+
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      cleanup();
+    };
   }, [cleanup]);
 
   return {
