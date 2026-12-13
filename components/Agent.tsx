@@ -1,6 +1,8 @@
 ﻿
 "use client";
 
+import { prepareTranscript, validateTranscript } from "@/lib/transcript";
+
 import {
   AudioLines,
   Mic,
@@ -132,16 +134,8 @@ export default function Agent({
   const ended = status === "ended";
   const generating = feedbackStatus === "generating";
 
-  const answerLength = messages
-    .filter((message) => message.role === "user")
-    .reduce(
-      (total, message) =>
-        total + message.content.trim().length,
-      0
-    );
-
-  const canGenerate =
-    messages.length >= 2 && answerLength >= 20;
+  const transcriptValidation = validateTranscript(messages);
+  const canGenerate = transcriptValidation.valid;
 
   const reportUrl = feedbackId
     ? `/interview/${interviewId}/feedback?attempt=${encodeURIComponent(feedbackId)}`
@@ -172,12 +166,7 @@ export default function Agent({
       requestRef.current = {
         interviewId,
         attemptId: attemptIdRef.current,
-        transcript: messages
-          .filter((message) => message.content.trim())
-          .map((message) => ({
-            role: message.role,
-            content: message.content.trim(),
-          })),
+        transcript: prepareTranscript(messages),
         durationSeconds: elapsed,
       };
     }
@@ -928,9 +917,8 @@ export default function Agent({
 
       {ended && !canGenerate && (
         <div className="rounded-xl border border-border bg-card p-4 text-sm leading-relaxed text-muted-foreground">
-          This session does not contain enough conversation
-          to generate meaningful feedback. Start a new
-          interview and answer at least one question.
+          {transcriptValidation.error ||
+            "This conversation cannot be used to generate feedback."}
         </div>
       )}
 
