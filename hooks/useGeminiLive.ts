@@ -237,6 +237,14 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
     if (runningRef.current) return;
 
+    if (!navigator.onLine) {
+      setError(
+        "You are offline. Restore your internet connection and try again."
+      );
+      setStatus("error");
+      return;
+    }
+
     cleanup();
 
     const generation = generationRef.current;
@@ -559,6 +567,36 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     stop,
     clearStartupTimer,
   ]);
+
+  useEffect(() => {
+    const handleOffline = () => {
+      if (!runningRef.current) return;
+
+      if (startedAtRef.current > 0) {
+        setElapsed(
+          Math.floor(
+            (Date.now() - startedAtRef.current) / 1000
+          )
+        );
+
+        startedAtRef.current = 0;
+      }
+
+      cleanup();
+
+      setError(
+        "Your internet connection was lost. Any captured conversation has been preserved on this page."
+      );
+
+      setStatus("error");
+    };
+
+    window.addEventListener("offline", handleOffline);
+
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [cleanup]);
 
   const cancelConnection = useCallback(() => {
     if (!runningRef.current || startedAtRef.current > 0) {

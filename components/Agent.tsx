@@ -17,6 +17,7 @@ import {
   Headphones,
   ShieldCheck,
   Wifi,
+  WifiOff,
 } from "lucide-react";
 
 import Link from "next/link";
@@ -30,6 +31,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { useGeminiLive } from "@/hooks/useGeminiLive";
+import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { completeInterview } from "@/lib/actions/feedback.action";
 import type { FeedbackRequest } from "@/lib/schemas/feedback";
 
@@ -91,6 +93,7 @@ export default function Agent({
   initialDuration?: number;
 }) {
   const router = useRouter();
+  const isOnline = useNetworkStatus();
 
   const {
     status,
@@ -151,7 +154,11 @@ export default function Agent({
   );
 
   const generateFeedback = useCallback(async () => {
-    if (submittingRef.current || submittedRef.current) {
+    if (
+      !navigator.onLine ||
+      submittingRef.current ||
+      submittedRef.current
+    ) {
       return;
     }
 
@@ -221,6 +228,7 @@ export default function Agent({
   const handleStart = () => {
     if (
       !voiceConsent ||
+      !isOnline ||
       startingRef.current ||
       submittingRef.current ||
       active ||
@@ -249,6 +257,7 @@ export default function Agent({
 
   useEffect(() => {
     if (
+      !isOnline ||
       !ended ||
       !canGenerate ||
       feedbackStatus !== "idle"
@@ -262,6 +271,7 @@ export default function Agent({
 
     return () => window.clearTimeout(timer);
   }, [
+    isOnline,
     ended,
     canGenerate,
     feedbackStatus,
@@ -631,6 +641,53 @@ export default function Agent({
           </div>
         )}
 
+      {/* Network status */}
+
+      {!isOnline && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-4"
+        >
+          <WifiOff className="mt-0.5 size-5 shrink-0 text-amber-700" />
+
+          <div>
+            <h3 className="text-sm font-semibold">
+              You are offline
+            </h3>
+
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+              Restore your internet connection to start an
+              interview or generate feedback. Any captured
+              conversation remains available on this page.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isOnline &&
+        status === "error" &&
+        (error.startsWith("Your internet connection was lost") ||
+          error.startsWith("You are offline")) && (
+          <div
+            role="status"
+            className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/5 p-4"
+          >
+            <Wifi className="mt-0.5 size-5 shrink-0 text-primary" />
+
+            <div>
+              <h3 className="text-sm font-semibold">
+                Network connection restored
+              </h3>
+
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                {canGenerate
+                  ? "You can generate partial feedback from your captured answers."
+                  : "You can try starting your interview again."}
+              </p>
+            </div>
+          </div>
+        )}
+
       {/* Interview controls */}
 
       <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
@@ -700,6 +757,7 @@ export default function Agent({
             <Button
               type="button"
               onClick={() => void generateFeedback()}
+              disabled={!isOnline}
               className="h-12 gap-2"
             >
               <RefreshCw className="size-4" />
@@ -709,6 +767,7 @@ export default function Agent({
             <Button
               type="button"
               onClick={() => void generateFeedback()}
+              disabled={!isOnline}
               className="h-12 gap-2"
             >
               <ClipboardCheck className="size-4" />
@@ -718,7 +777,7 @@ export default function Agent({
             <Button
               type="button"
               onClick={() => void handleStart()}
-              disabled={!voiceConsent}
+              disabled={!voiceConsent || !isOnline}
               className="h-12 gap-2 px-6"
             >
               <Mic className="size-4" />
