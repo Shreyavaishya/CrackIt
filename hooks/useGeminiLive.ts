@@ -1,5 +1,7 @@
-﻿
+
 "use client";
+
+import { getElapsedSeconds } from "@/lib/interview-time";
 
 import {
   appendTranscriptFragment,
@@ -72,6 +74,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
   const nextPlaybackRef = useRef(0);
   const mutedRef = useRef(false);
+  const audioEpochRef = useRef(0);
   const runningRef = useRef(false);
   const generationRef = useRef(0);
   const startedAtRef = useRef(0);
@@ -359,12 +362,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     audioInputEndedRef.current = false;
 
     setElapsed(
-      Math.max(
-        0,
-        Math.floor(
-          (Date.now() - startedAtRef.current) / 1000
-        )
-      )
+      getElapsedSeconds(startedAtRef.current)
     );
 
     startedAtRef.current = 0;
@@ -450,6 +448,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
     runningRef.current = true;
     mutedRef.current = false;
+    audioEpochRef.current = 0;
     transcriptRef.current = [];
 
     completedTurnsRef.current = {
@@ -473,9 +472,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
       if (startedAtRef.current > 0) {
         setElapsed(
-          Math.floor(
-            (Date.now() - startedAtRef.current) / 1000
-          )
+          getElapsedSeconds(startedAtRef.current)
         );
 
         startedAtRef.current = 0;
@@ -666,12 +663,17 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
         worklet.port.onmessage = (
           event: MessageEvent<
-            Float32Array | { type: "flush-complete" }
+            | {
+                type: "audio";
+                epoch: number;
+                samples: Float32Array;
+              }
+            | { type: "flush-complete" }
           >
         ) => {
           if (!isCurrent()) return;
 
-          if (!(event.data instanceof Float32Array)) {
+          if (event.data?.type !== "audio") {
             if (
               event.data?.type === "flush-complete" &&
               finalizingRef.current
@@ -684,14 +686,16 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
           if (
             mutedRef.current ||
-            audioInputEndedRef.current
+            audioInputEndedRef.current ||
+            event.data.epoch !== audioEpochRef.current ||
+            !(event.data.samples instanceof Float32Array)
           ) {
             return;
           }
 
           try {
             const samples = resampleAudio(
-              event.data,
+              event.data.samples,
               inputContext.sampleRate,
               16000
             );
@@ -804,12 +808,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
             if (event.code === 1000) {
               if (startedAtRef.current > 0) {
                 setElapsed(
-                  Math.max(
-                    0,
-                    Math.floor(
-                      (Date.now() - startedAtRef.current) / 1000
-                    )
-                  )
+                  getElapsedSeconds(startedAtRef.current)
                 );
 
                 startedAtRef.current = 0;
@@ -865,9 +864,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
       if (startedAtRef.current > 0) {
         setElapsed(
-          Math.floor(
-            (Date.now() - startedAtRef.current) / 1000
-          )
+          getElapsedSeconds(startedAtRef.current)
         );
 
         startedAtRef.current = 0;
@@ -926,13 +923,54 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
     }
 
     const next = !mutedRef.current;
+    const worklet = workletRef.current;
+    const tracks = streamRef.current.getAudioTracks();
+
+    // Disable capture before changing the audio epoch.
+    mutedRef.current = true;
+    setMuted(true);
+
+    for (const track of tracks) {
+      track.enabled = false;
+    }
+
+    const epoch = ++audioEpochRef.current;
+
+    try {
+      if (!worklet) {
+        throw new Error("Audio processor unavailable.");
+      }
+
+      worklet.port.postMessage({
+        type: "set-muted",
+        muted: next,
+        epoch,
+      });
+    } catch {
+      // Fail closed: never enable the microphone when
+      // the processor could not be updated.
+      setError(
+        "Unable to update microphone processing. The microphone remains muted."
+      );
+
+      try {
+        sessionRef.current?.sendRealtimeInput({
+          audioStreamEnd: true,
+        });
+      } catch {
+        // Connection may already be closing.
+      }
+
+      return;
+    }
 
     mutedRef.current = next;
     setMuted(next);
+    setError("");
 
-    streamRef.current?.getAudioTracks().forEach((track) => {
+    for (const track of tracks) {
       track.enabled = !next;
-    });
+    }
 
     if (next) {
       try {
@@ -959,12 +997,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
         return;
       }
 
-      const seconds = Math.max(
-        0,
-        Math.floor(
-          (Date.now() - startedAtRef.current) / 1000
-        )
-      );
+      const seconds = getElapsedSeconds(startedAtRef.current);
 
       setElapsed(seconds);
 
@@ -982,12 +1015,7 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
 
       if (startedAtRef.current > 0) {
         setElapsed(
-          Math.max(
-            0,
-            Math.floor(
-              (Date.now() - startedAtRef.current) / 1000
-            )
-          )
+          getElapsedSeconds(startedAtRef.current)
         );
       }
 

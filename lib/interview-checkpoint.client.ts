@@ -1,4 +1,4 @@
-﻿import {
+import {
   TRANSCRIPT_LIMITS,
   type TranscriptMessage,
 } from "./transcript.ts";
@@ -259,11 +259,25 @@ export function clearCheckpointForDeletedRecord(
         .split(":");
 
       if (parts.length !== 2) {
+        sessionStorage.removeItem(key);
         continue;
       }
 
-      const userId = decodeURIComponent(parts[0]);
-      const interviewId = decodeURIComponent(parts[1]);
+      let userId: string;
+      let interviewId: string;
+
+      try {
+        userId = decodeURIComponent(parts[0]);
+        interviewId = decodeURIComponent(parts[1]);
+      } catch {
+        sessionStorage.removeItem(key);
+        continue;
+      }
+
+      if (!userId || !interviewId) {
+        sessionStorage.removeItem(key);
+        continue;
+      }
 
       const matches = isInterview
         ? interviewId === id

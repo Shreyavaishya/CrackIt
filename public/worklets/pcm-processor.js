@@ -5,30 +5,60 @@
     this.buffer = new Float32Array(2048);
     this.offset = 0;
     this.finalized = false;
+    this.muted = false;
+    this.epoch = 0;
 
     this.port.onmessage = (event) => {
-      if (event.data?.type !== "flush") return;
+      const message = event.data;
 
-      if (!this.finalized) {
-        this.finalized = true;
+      if (message?.type === "set-muted") {
+        if (this.finalized) return;
 
-        if (this.offset > 0) {
-          this.port.postMessage(
-            this.buffer.slice(0, this.offset)
-          );
+        this.muted = message.muted === true;
+        this.epoch = message.epoch;
 
-          this.offset = 0;
-        }
+        this.offset = 0;
+        this.buffer.fill(0);
+
+        return;
       }
 
-      this.port.postMessage({
-        type: "flush-complete",
-      });
+      if (message?.type === "flush") {
+        if (this.finalized) return;
+
+        this.finalized = true;
+
+        if (!this.muted && this.offset > 0) {
+          this.emitAudio(
+            this.buffer.slice(0, this.offset)
+          );
+        }
+
+        this.offset = 0;
+        this.buffer.fill(0);
+
+        this.port.postMessage({
+          type: "flush-complete",
+        });
+      }
     };
   }
 
+  emitAudio(samples) {
+    this.port.postMessage(
+      {
+        type: "audio",
+        epoch: this.epoch,
+        samples,
+      },
+      [samples.buffer]
+    );
+  }
+
   process(inputs) {
-    if (this.finalized) return true;
+    if (this.finalized || this.muted) {
+      return true;
+    }
 
     const input = inputs[0]?.[0];
 
@@ -38,7 +68,7 @@
       this.buffer[this.offset++] = input[i];
 
       if (this.offset === this.buffer.length) {
-        this.port.postMessage(this.buffer.slice());
+        this.emitAudio(this.buffer.slice());
         this.offset = 0;
       }
     }

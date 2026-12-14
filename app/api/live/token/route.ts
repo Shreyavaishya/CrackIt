@@ -1,4 +1,6 @@
-﻿
+
+import { AI_PROCESSING_CONSENT_VERSION } from "@/lib/ai-consent";
+
 import { Modality } from "@google/genai";
 import { z } from "zod";
 import { evaluateLiveRequest } from "@/lib/live-request";
@@ -123,7 +125,7 @@ export async function POST(request: Request) {
       tx.update(currentInterview.ref, {
         voiceConsent: {
           accepted: parsed.data.voiceConsent,
-          version: "2026-12-12",
+          version: AI_PROCESSING_CONSENT_VERSION,
           acceptedAt: new Date().toISOString(),
         },
       });

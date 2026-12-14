@@ -458,3 +458,56 @@ test("handles storage cleanup failures", (t) => {
     clearCheckpointForDeletedRecord(INTERVIEW, true);
   });
 });
+
+test("malformed URI keys do not interrupt deleted interview cleanup", (t) => {
+  const values = mockStorage(t);
+
+  saveInterviewCheckpoint(USER, INTERVIEW, input());
+
+  const malformed = "crackit:interview-checkpoint:v1:%ZZ:broken";
+
+  values.set(malformed, "{}");
+
+  clearCheckpointForDeletedRecord(INTERVIEW, true);
+
+  assert.equal(values.has(malformed), false);
+  assert.equal(getInterviewCheckpoint(USER, INTERVIEW), null);
+});
+
+test("cleanup removes malformed checkpoint key structures", (t) => {
+  const values = mockStorage(t);
+
+  const malformed = "crackit:interview-checkpoint:v1:broken";
+
+  values.set(malformed, "{}");
+
+  clearCheckpointForDeletedRecord(INTERVIEW, true);
+
+  assert.equal(values.has(malformed), false);
+});
+
+test("cleanup removes checkpoint keys with empty identifiers", (t) => {
+  const values = mockStorage(t);
+
+  const malformed = "crackit:interview-checkpoint:v1::broken";
+
+  values.set(malformed, "{}");
+
+  clearCheckpointForDeletedRecord(INTERVIEW, true);
+
+  assert.equal(values.has(malformed), false);
+});
+
+test("malformed checkpoint cleanup preserves unrelated data", (t) => {
+  const values = mockStorage(t);
+
+  values.set("unrelated-setting", "keep");
+  values.set("crackit:interview-checkpoint:v1:%ZZ:broken", "{}");
+
+  saveInterviewCheckpoint(USER, "another-interview", input());
+
+  clearCheckpointForDeletedRecord(INTERVIEW, true);
+
+  assert.equal(values.get("unrelated-setting"), "keep");
+  assert.ok(getInterviewCheckpoint(USER, "another-interview"));
+});

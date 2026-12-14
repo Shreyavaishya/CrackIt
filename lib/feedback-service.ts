@@ -1,11 +1,14 @@
-﻿
+
+import { AI_PROCESSING_CONSENT_VERSION } from "@/lib/ai-consent";
+
 import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { generateText, Output } from "ai";
-import { revalidatePath } from "next/cache";
+import { safelyRevalidatePaths } from "@/lib/cache-revalidation";
 
 import { db } from "@/firebase/admin";
+import { readUsageCount } from "@/lib/daily-usage";
 import { assertAccountWritable } from "@/lib/account-guard";
 import { getCurrentUser } from "@/lib/actions/auth.action";
 import { getFeedbackModel } from "@/lib/ai";
@@ -108,7 +111,7 @@ export async function processInterviewFeedback(
 
       if (
         consent?.accepted !== true ||
-        consent?.version !== "2026-12-12" ||
+        consent?.version !== AI_PROCESSING_CONSENT_VERSION ||
         typeof consent?.acceptedAt !== "string" ||
         !Number.isFinite(Date.parse(consent.acceptedAt))
       ) {
@@ -196,11 +199,9 @@ export async function processInterviewFeedback(
 
       const usage = await tx.get(usageRef);
 
-      const count = Number(
-        usage.data()?.count ?? 0
-      );
+      const count = readUsageCount(usage.data()?.count);
 
-      if (count >= 10) {
+      if (count === null || count >= 10) {
         return "limited";
       }
 
@@ -391,11 +392,13 @@ ${feedbackCategories.join(", ")}
 
     });
 
-    revalidatePath("/dashboard");
-    revalidatePath("/history");
-    revalidatePath("/analytics");
-    revalidatePath(`/interview/${interviewId}`);
-    revalidatePath(`/interview/${interviewId}/feedback`);
+    safelyRevalidatePaths([
+      "/dashboard",
+      "/history",
+      "/analytics",
+      `/interview/${interviewId}`,
+      `/interview/${interviewId}/feedback`,
+    ]);
 
     return {
       success: true,

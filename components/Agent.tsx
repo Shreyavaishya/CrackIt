@@ -1,4 +1,4 @@
-﻿
+
 "use client";
 
 import {
@@ -207,6 +207,16 @@ export default function Agent({
   const submittedRef = useRef(false);
   const startingRef = useRef(false);
 
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const requestRef = useRef<FeedbackRequest | null>(null);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
@@ -258,6 +268,8 @@ export default function Agent({
 
   const generateFeedback = useCallback(async () => {
     if (
+      !mountedRef.current ||
+      isSessionRunning() ||
       !navigator.onLine ||
       (
         status !== "ended" &&
@@ -372,6 +384,10 @@ export default function Agent({
         );
       }
 
+      if (!mountedRef.current) {
+        return;
+      }
+
       submittedRef.current = true;
 
       clearPendingFeedback(
@@ -399,6 +415,10 @@ export default function Agent({
         )}`
       );
     } catch (cause) {
+      if (!mountedRef.current) {
+        return;
+      }
+
       setFeedbackError(
         cause instanceof RequestTimeoutError
           ? "Feedback is taking longer than expected. We will check whether your report has been saved."
@@ -421,6 +441,7 @@ export default function Agent({
     recoveredCheckpoint,
     recovery.status,
     status,
+    isSessionRunning,
     router,
   ]);
 
@@ -458,6 +479,10 @@ export default function Agent({
         );
       }
 
+      if (!mountedRef.current) {
+        return;
+      }
+
       submittedRef.current = true;
 
       clearPendingFeedback(
@@ -484,6 +509,10 @@ export default function Agent({
         )}`
       );
     } catch (cause) {
+      if (!mountedRef.current) {
+        return;
+      }
+
       setFeedbackError(
         cause instanceof RequestTimeoutError
           ? "Feedback is taking longer than expected. We will check whether your report has been saved."
@@ -780,14 +809,6 @@ export default function Agent({
                     );
 
                     setRecoveredCheckpoint(null);
-
-                    clearInterviewCheckpoint(
-                      userId,
-                      interviewId,
-                      pendingAttemptId
-                    );
-
-                    setRecoveredCheckpoint(null);
                   }}
                 >
                   <ClipboardCheck className="mr-2 size-4" />
@@ -849,14 +870,6 @@ export default function Agent({
                       interviewId,
                       pendingAttemptId
                     );
-
-                    clearInterviewCheckpoint(
-                      userId,
-                      interviewId,
-                      pendingAttemptId
-                    );
-
-                    setRecoveredCheckpoint(null);
 
                     clearInterviewCheckpoint(
                       userId,

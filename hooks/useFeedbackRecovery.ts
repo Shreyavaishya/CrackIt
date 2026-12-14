@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import {
   useCallback,
@@ -52,6 +52,17 @@ export function useFeedbackRecovery(
 
   const generationRef = useRef(0);
 
+  const requestKey = JSON.stringify([
+    interviewId,
+    attemptId,
+    enabled,
+    isOnline,
+    revision,
+  ]);
+
+  const [resolvedKey, setResolvedKey] =
+    useState<string | null>(null);
+
   const refresh = useCallback(() => {
     setRevision((previous) => previous + 1);
   }, []);
@@ -75,6 +86,7 @@ export function useFeedbackRecovery(
 
     const update = (next: RecoveryState) => {
       if (isCurrent()) {
+        setResolvedKey(requestKey);
         setState(next);
       }
     };
@@ -216,19 +228,33 @@ export function useFeedbackRecovery(
     enabled,
     isOnline,
     revision,
+    requestKey,
   ]);
 
+  const visibleState: RecoveryState =
+    !enabled || !attemptId
+      ? INITIAL_STATE
+      : resolvedKey === requestKey
+        ? state
+        : {
+            status: isOnline ? "checking" : "paused",
+            feedbackId: null,
+            error: isOnline
+              ? null
+              : "You are offline. Reconnect to continue.",
+          };
+
   return {
-    ...state,
+    ...visibleState,
     refresh,
     isOnline,
     isChecking:
-      state.status === "checking" ||
-      state.status === "processing",
+      visibleState.status === "checking" ||
+      visibleState.status === "processing",
     canRetry:
-      state.status === "retryable",
+      visibleState.status === "retryable",
     isCompleted:
-      state.status === "completed" &&
-      Boolean(state.feedbackId),
+      visibleState.status === "completed" &&
+      Boolean(visibleState.feedbackId),
   };
 }

@@ -1,4 +1,4 @@
-﻿export const DAILY_LIVE_REQUEST_LIMIT = 10;
+export const DAILY_LIVE_REQUEST_LIMIT = 10;
 
 export function evaluateLiveRequest(
   usage: {
@@ -7,7 +7,7 @@ export function evaluateLiveRequest(
   } | undefined,
   startupRequestId: string
 ) {
-  const count = Number(usage?.count ?? 0);
+  const count = usage?.count === undefined ? 0 : usage.count;
 
   const startupRequestIds: string[] =
     Array.isArray(usage?.startupRequestIds)
@@ -22,6 +22,7 @@ export function evaluateLiveRequest(
   }
 
   if (
+    typeof count !== "number" ||
     !Number.isSafeInteger(count) ||
     count < 0 ||
     count >= DAILY_LIVE_REQUEST_LIMIT

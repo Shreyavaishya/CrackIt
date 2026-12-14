@@ -50,5 +50,8 @@
     "@firebase/firestore": {
       "@grpc/grpc-js": "1.14.7"
     }
+  },
+  "engines": {
+    "node": "24.x"
   }
 }

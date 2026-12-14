@@ -1,9 +1,12 @@
-﻿"use server";
+"use server";
+
+import { AI_PROCESSING_CONSENT_VERSION } from "@/lib/ai-consent";
 
 import { generateText, Output } from "ai";
-import { revalidatePath } from "next/cache";
+import { safelyRevalidatePaths } from "@/lib/cache-revalidation";
 
 import { db } from "@/firebase/admin";
+import { readUsageCount } from "@/lib/daily-usage";
 import { assertAccountWritable } from "@/lib/account-guard";
 import { getCurrentUser } from "@/lib/actions/auth.action";
 import { getInterviewModel } from "@/lib/ai";
@@ -151,9 +154,9 @@ export async function generateInterview(
       }
 
       const usage = await tx.get(usageRef);
-      const count = Number(usage.data()?.count ?? 0);
+      const count = readUsageCount(usage.data()?.count);
 
-      if (count >= 10) {
+      if (count === null || count >= 10) {
         return { status: "limited" } as const;
       }
 
@@ -359,7 +362,7 @@ export async function generateInterview(
 
         aiConsent: {
           accepted: config.aiProcessingConsent,
-          version: "2026-12-12",
+          version: AI_PROCESSING_CONSENT_VERSION,
           acceptedAt: new Date().toISOString(),
         },
 
@@ -389,7 +392,7 @@ export async function generateInterview(
 
     activeClaim = null;
 
-    revalidatePath("/dashboard");
+    safelyRevalidatePaths(["/dashboard"]);
 
     return {
       success: true,

@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import {
   CHECKPOINT_INTERVAL_MS,
@@ -38,7 +38,7 @@ export function useInterviewCheckpoint({
 
   const lastSavedRef = useRef("");
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     latestRef.current = {
       userId,
       interviewId,
@@ -132,6 +132,16 @@ export function useInterviewCheckpoint({
     );
 
     return () => {
+      const current = latestRef.current;
+
+      if (
+        current.userId === userId &&
+        current.interviewId === interviewId &&
+        current.attemptId === attemptId
+      ) {
+        persist();
+      }
+
       window.clearInterval(timer);
 
       window.removeEventListener("pagehide", persist);
