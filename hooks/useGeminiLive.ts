@@ -13,10 +13,7 @@ export type { TranscriptMessage } from "@/lib/transcript";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import {
-  GoogleGenAI,
-  type Session,
-} from "@google/genai";
+import type { Session } from "@google/genai";
 
 import {
   decodePCM,
@@ -564,6 +561,15 @@ export function useGeminiLive(interviewId: string, initialDuration = 15) {
       );
 
       await inputContext.resume();
+
+      if (!isCurrent()) return;
+
+      setStartupDeadline(
+        20000,
+        "The AI interviewer could not load in time. Please try again."
+      );
+
+      const { GoogleGenAI } = await import("@google/genai");
 
       if (!isCurrent()) return;
 

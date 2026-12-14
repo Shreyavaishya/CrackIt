@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { clearAllInterviewCheckpoints } from "@/lib/interview-checkpoint.client";
 
@@ -19,11 +19,9 @@ import {
   Settings,
 } from "lucide-react";
 
-import { signOut as firebaseSignOut } from "firebase/auth";
 import { toast } from "sonner";
 
 import Brand from "@/components/Brand";
-import { auth } from "@/firebase/client";
 import { signOut } from "@/lib/actions/auth.action";
 import { cn } from "@/lib/utils";
 
@@ -96,6 +94,13 @@ export default function WorkspaceSidebar({
     setSigningOut(true);
 
     try {
+      const [{ signOut: firebaseSignOut }, { auth }] =
+        await Promise.all([
+          import("firebase/auth"),
+          import("@/firebase/client"),
+        ]);
+
+      await auth.authStateReady();
       await firebaseSignOut(auth);
       await signOut();
 
