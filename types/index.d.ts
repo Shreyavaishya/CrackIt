@@ -1,4 +1,4 @@
-﻿
+
 interface Feedback {
   id: string;
   interviewId: string;
@@ -104,8 +104,4 @@ interface InterviewFormProps {
   type: string;
   techstack: string[];
   amount: number;
-}
-
-interface TechIconProps {
-  techStack: string[];
 }
