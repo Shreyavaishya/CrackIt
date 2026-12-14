@@ -38,9 +38,46 @@ const waveform = [
   80, 58, 32, 46, 66, 42, 26, 14,
 ];
 
-export default async function DashboardPage() {
-  const { user, interviews, stats } =
-    await getDashboardData();
+const INTERVIEWS_PER_PAGE = 6;
+
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    page?: string | string[];
+  }>;
+}) {
+  const [{ user, interviews, stats }, params] =
+    await Promise.all([
+      getDashboardData(),
+      searchParams,
+    ]);
+
+  const rawPage =
+    typeof params.page === "string"
+      ? params.page
+      : "1";
+
+  const requestedPage = /^\d+$/.test(rawPage)
+    ? Number(rawPage)
+    : 1;
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(interviews.length / INTERVIEWS_PER_PAGE)
+  );
+
+  const currentPage = Number.isSafeInteger(requestedPage)
+    ? Math.min(totalPages, Math.max(1, requestedPage))
+    : 1;
+
+  const startIndex =
+    (currentPage - 1) * INTERVIEWS_PER_PAGE;
+
+  const visibleInterviews = interviews.slice(
+    startIndex,
+    startIndex + INTERVIEWS_PER_PAGE
+  );
 
   const firstName =
     user.name.trim().split(/\s+/)[0] || "Candidate";
@@ -205,7 +242,7 @@ export default async function DashboardPage() {
 
         {interviews.length > 0 ? (
           <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-            {interviews.map(({ interview, feedback }) => (
+            {visibleInterviews.map(({ interview, feedback }) => (
               <InterviewCard
                 key={interview.id}
                 interview={interview}
@@ -238,6 +275,61 @@ export default async function DashboardPage() {
             </Button>
 
           </div>
+        )}
+
+        {totalPages > 1 && (
+          <nav
+            aria-label="Interview pagination"
+            className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5"
+          >
+            <p className="text-xs text-muted-foreground">
+              Showing {startIndex + 1}–
+              {Math.min(
+                startIndex + INTERVIEWS_PER_PAGE,
+                interviews.length
+              )}{" "}
+              of {interviews.length} interviews
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {currentPage > 1 ? (
+                <Button variant="outline" size="sm" asChild>
+                  <Link
+                    href={`/dashboard?page=${currentPage - 1}`}
+                    prefetch={false}
+                  >
+                    Previous
+                  </Link>
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" disabled>
+                  Previous
+                </Button>
+              )}
+
+              <span
+                aria-current="page"
+                className="text-xs tabular-nums text-muted-foreground"
+              >
+                Page {currentPage} of {totalPages}
+              </span>
+
+              {currentPage < totalPages ? (
+                <Button variant="outline" size="sm" asChild>
+                  <Link
+                    href={`/dashboard?page=${currentPage + 1}`}
+                    prefetch={false}
+                  >
+                    Next
+                  </Link>
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" disabled>
+                  Next
+                </Button>
+              )}
+            </div>
+          </nav>
         )}
       </section>
 

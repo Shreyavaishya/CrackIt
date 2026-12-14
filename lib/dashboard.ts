@@ -7,6 +7,26 @@ import { redirect } from "next/navigation";
 import { db } from "@/firebase/admin";
 import { getCurrentUser } from "@/lib/actions/auth.action";
 
+type DashboardInterview = Pick<
+  Interview,
+  | "id"
+  | "role"
+  | "level"
+  | "type"
+  | "techstack"
+  | "duration"
+  | "createdAt"
+>;
+
+type DashboardFeedback = Pick<
+  Feedback,
+  | "id"
+  | "interviewId"
+  | "totalScore"
+  | "durationSeconds"
+  | "createdAt"
+>;
+
 export const getWorkspaceUser = cache(async () => {
   const user = await getCurrentUser();
 
@@ -50,11 +70,25 @@ export async function getDashboardData() {
       db
         .collection("interviews")
         .where("userId", "==", user.id)
+        .select(
+          "role",
+          "level",
+          "type",
+          "techstack",
+          "duration",
+          "createdAt"
+        )
         .get(),
 
       db
         .collection("feedback")
         .where("userId", "==", user.id)
+        .select(
+          "interviewId",
+          "totalScore",
+          "durationSeconds",
+          "createdAt"
+        )
         .get(),
     ]);
 
@@ -63,7 +97,7 @@ export async function getDashboardData() {
       ({
         ...doc.data(),
         id: doc.id,
-      }) as Interview
+      }) as DashboardInterview
   );
 
   const reports = feedbackSnapshot.docs.map(
@@ -71,7 +105,7 @@ export async function getDashboardData() {
       ({
         ...doc.data(),
         id: doc.id,
-      }) as Feedback
+      }) as DashboardFeedback
   );
 
   interviews.sort(
@@ -94,7 +128,7 @@ export async function getDashboardData() {
     interviewIds.has(report.interviewId)
   );
 
-  const latestFeedback = new Map<string, Feedback>();
+  const latestFeedback = new Map<string, DashboardFeedback>();
 
   for (const report of ownedReports) {
     if (!latestFeedback.has(report.interviewId)) {

@@ -1,7 +1,7 @@
-﻿import "server-only";
+import "server-only";
 
 import {
-  getHistoryData,
+  getHistoryAttempts,
   type HistoryAttempt,
   type SkillName,
 } from "@/lib/history";
@@ -103,27 +103,37 @@ function filterByPeriod(
 function calculateSkills(
   attempts: HistoryAttempt[]
 ): SkillPerformance[] {
-  return feedbackCategories.map((name) => {
-    const scores: number[] = [];
+  const totals = new Map<
+    SkillName,
+    { sum: number; count: number }
+  >();
 
-    for (const attempt of attempts) {
-      const skill = attempt.categoryScores?.find(
-        (category) => category.name === name
-      );
+  for (const attempt of attempts) {
+    for (const skill of attempt.categoryScores ?? []) {
+      const total = totals.get(skill.name) ?? {
+        sum: 0,
+        count: 0,
+      };
 
-      if (skill) {
-        scores.push(skill.score);
-      }
+      total.sum += skill.score;
+      total.count += 1;
+
+      totals.set(skill.name, total);
     }
+  }
+
+  return feedbackCategories.map((name) => {
+    const total = totals.get(name);
 
     return {
       name,
-      averageScore: average(scores),
-      sampleSize: scores.length,
+      averageScore: total
+        ? Math.round(total.sum / total.count)
+        : null,
+      sampleSize: total?.count ?? 0,
     };
   });
 }
-
 function calculateScoreTrend(
   attempts: HistoryAttempt[]
 ): ScorePoint[] {
@@ -197,7 +207,11 @@ function calculateTypePerformance(
 ): TypePerformance[] {
   const groups = new Map<
     string,
-    { attempts: number; scores: number[] }
+    {
+      attempts: number;
+      scoreSum: number;
+      scoredAttempts: number;
+    }
   >();
 
   for (const attempt of attempts) {
@@ -205,13 +219,15 @@ function calculateTypePerformance(
 
     const group = groups.get(type) ?? {
       attempts: 0,
-      scores: [],
+      scoreSum: 0,
+      scoredAttempts: 0,
     };
 
     group.attempts += 1;
 
     if (attempt.totalScore !== null) {
-      group.scores.push(attempt.totalScore);
+      group.scoreSum += attempt.totalScore;
+      group.scoredAttempts += 1;
     }
 
     groups.set(type, group);
@@ -222,8 +238,12 @@ function calculateTypePerformance(
     ([type, group]) => ({
       type,
       attempts: group.attempts,
-      averageScore: average(group.scores),
-      scoredAttempts: group.scores.length,
+      averageScore: group.scoredAttempts > 0
+        ? Math.round(
+            group.scoreSum / group.scoredAttempts
+          )
+        : null,
+      scoredAttempts: group.scoredAttempts,
     })
   ).sort(
     (a, b) =>
@@ -231,7 +251,6 @@ function calculateTypePerformance(
       a.type.localeCompare(b.type)
   );
 }
-
 function calculateScoreChange(
   trend: ScorePoint[]
 ): number | null {
@@ -269,8 +288,8 @@ export async function getAnalyticsData(
 ) {
   const now = new Date();
 
-  const { attempts: allAttempts } =
-    await getHistoryData({
+  const allAttempts =
+    await getHistoryAttempts({
       includeSkills: true,
     });
 

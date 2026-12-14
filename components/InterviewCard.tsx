@@ -15,8 +15,23 @@ import { Button } from "@/components/ui/button";
 import DeleteInterviewButton from "@/components/DeleteInterviewButton";
 
 interface InterviewCardProps {
-  interview: Interview;
-  feedback: Feedback | null;
+  interview: Pick<
+    Interview,
+    | "id"
+    | "role"
+    | "level"
+    | "type"
+    | "techstack"
+    | "duration"
+    | "createdAt"
+  >;
+
+  feedback: Pick<
+    Feedback,
+    | "id"
+    | "totalScore"
+    | "createdAt"
+  > | null;
 }
 
 export default function InterviewCard({

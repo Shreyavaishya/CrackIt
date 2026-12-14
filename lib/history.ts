@@ -1,4 +1,4 @@
-﻿import "server-only";
+import "server-only";
 
 import { db } from "@/firebase/admin";
 import { getWorkspaceUser } from "@/lib/dashboard";
@@ -126,7 +126,7 @@ function normalizeCategoryScores(
   return scores;
 }
 
-export async function getHistoryData(
+export async function getHistoryAttempts(
   options: { includeSkills?: boolean } = {}
 ) {
   const user = await getWorkspaceUser();
@@ -236,6 +236,14 @@ export async function getHistoryData(
     });
   }
 
+  return attempts;
+}
+
+export async function getHistoryData(
+  options: { includeSkills?: boolean } = {}
+) {
+  const attempts = await getHistoryAttempts(options);
+
   attempts.sort((a, b) => {
     if (!a.createdAt && b.createdAt) return 1;
     if (!b.createdAt && a.createdAt) return -1;
@@ -251,52 +259,43 @@ export async function getHistoryData(
     return second - first || a.id.localeCompare(b.id);
   });
 
-  const scores = attempts
-    .map((attempt) => attempt.totalScore)
-    .filter(
-      (score): score is number => score !== null
-    );
+  let scoredAttempts = 0;
+  let scoreSum = 0;
+  let bestScore: number | null = null;
+  let practiceSeconds = 0;
+  let hasPracticeTime = false;
 
-  const durations = attempts
-    .map((attempt) => attempt.durationSeconds)
-    .filter(
-      (duration): duration is number =>
-        duration !== null
-    );
+  for (const attempt of attempts) {
+    if (attempt.totalScore !== null) {
+      scoredAttempts += 1;
+      scoreSum += attempt.totalScore;
+
+      bestScore =
+        bestScore === null
+          ? attempt.totalScore
+          : Math.max(bestScore, attempt.totalScore);
+    }
+
+    if (attempt.durationSeconds !== null) {
+      practiceSeconds += attempt.durationSeconds;
+      hasPracticeTime = true;
+    }
+  }
 
   const averageScore =
-    scores.length > 0
-      ? Math.round(
-          scores.reduce(
-            (sum, score) => sum + score,
-            0
-          ) / scores.length
-        )
+    scoredAttempts > 0
+      ? Math.round(scoreSum / scoredAttempts)
       : null;
-
-  const bestScore =
-    scores.length > 0
-      ? scores.reduce(
-          (best, score) => Math.max(best, score),
-          0
-        )
-      : null;
-
   return {
     attempts,
 
     stats: {
       totalAttempts: attempts.length,
-      scoredAttempts: scores.length,
+      scoredAttempts,
       averageScore,
       bestScore,
-
-      practiceSeconds: durations.reduce(
-        (sum, duration) => sum + duration,
-        0
-      ),
-
-      hasPracticeTime: durations.length > 0,
+      practiceSeconds,
+      hasPracticeTime,
     },
   };
 }
