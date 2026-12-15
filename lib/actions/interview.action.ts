@@ -9,7 +9,10 @@ import { db } from "@/firebase/admin";
 import { readUsageCount } from "@/lib/daily-usage";
 import { assertAccountWritable } from "@/lib/account-guard";
 import { getCurrentUser } from "@/lib/actions/auth.action";
-import { getInterviewModel } from "@/lib/ai";
+import { google } from "@ai-sdk/google";
+import { getInterviewModelConfig } from "@/lib/ai";
+import { generateWithFallback } from "@/lib/ai-fallback";
+import type { z } from "zod";
 import { markGenerationFailed } from "@/lib/generation-cleanup";
 
 import { createHash, randomUUID } from "node:crypto";
@@ -223,8 +226,27 @@ export async function generateInterview(
       historyVersion: generationVersion,
     };
 
-    const { output } = await generateText({
-      model: getInterviewModel(),
+    const output = await generateWithFallback<z.infer<typeof personalizedInterviewSchema>>({
+      ...getInterviewModelConfig(),
+
+      validate: (result) =>
+        result.questions.length === questionCount &&
+        new Set(
+          result.questions.map(
+            (question) => question.trim().toLowerCase()
+          )
+        ).size === questionCount,
+
+      onAttempt: (event) => {
+        console.info(
+          "Interview generation AI attempt:",
+          JSON.stringify(event)
+        );
+      },
+
+      generate: async (modelId, signal) => {
+        const { output } = await generateText({
+          model: google(modelId),
 
       output: Output.object({
         schema: personalizedInterviewSchema,
@@ -303,8 +325,12 @@ export async function generateInterview(
         },
       }),
 
-      maxRetries: 1,
-      abortSignal: AbortSignal.timeout(60_000),
+          maxRetries: 0,
+          abortSignal: signal,
+        });
+
+        return output;
+      },
     });
 
     const questions = [

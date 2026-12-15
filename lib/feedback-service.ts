@@ -11,7 +11,10 @@ import { db } from "@/firebase/admin";
 import { readUsageCount } from "@/lib/daily-usage";
 import { assertAccountWritable } from "@/lib/account-guard";
 import { getCurrentUser } from "@/lib/actions/auth.action";
-import { getFeedbackModel } from "@/lib/ai";
+import { google } from "@ai-sdk/google";
+import { getFeedbackModelConfig } from "@/lib/ai";
+import { generateWithFallback } from "@/lib/ai-fallback";
+import type { z } from "zod";
 import { validateTranscript } from "@/lib/transcript";
 import { isFeedbackProcessingLeaseActive } from "@/lib/feedback-recovery";
 
@@ -278,8 +281,27 @@ export async function processInterviewFeedback(
     phase = "ai-generation";
     aiStartedAt = Date.now();
 
-    const { output } = await generateText({
-      model: getFeedbackModel(),
+    const output = await generateWithFallback<z.infer<typeof feedbackSchema>>({
+      ...getFeedbackModelConfig(),
+
+      validate: (result) =>
+        result.categoryScores.length === feedbackCategories.length &&
+        new Set(
+          result.categoryScores.map(
+            (category) => category.name
+          )
+        ).size === feedbackCategories.length,
+
+      onAttempt: (event) => {
+        console.info(
+          "Interview feedback AI attempt:",
+          JSON.stringify(event)
+        );
+      },
+
+      generate: async (modelId, signal) => {
+        const { output } = await generateText({
+          model: google(modelId),
 
       output: Output.object({
         schema: feedbackSchema,
@@ -356,9 +378,12 @@ ${feedbackCategories.join(", ")}
         transcript,
       }),
 
-      maxRetries: 1,
+          maxRetries: 0,
+          abortSignal: signal,
+        });
 
-      abortSignal: AbortSignal.timeout(90000),
+        return output;
+      },
     });
 
     aiDurationMs = Date.now() - aiStartedAt;
