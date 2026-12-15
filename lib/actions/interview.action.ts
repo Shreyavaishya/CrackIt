@@ -408,9 +408,52 @@ export async function generateInterview(
       );
     }
 
+    function summarizeError(value: unknown, depth = 0): unknown {
+      if (!value || typeof value !== "object" || depth >= 4) {
+        return { name: "UnknownError" };
+      }
+
+      const details = value as Record<string, unknown>;
+
+      const safeIdentifier = (input: unknown) =>
+        typeof input === "string" &&
+        /^[a-zA-Z0-9_.-]{1,80}$/.test(input)
+          ? input
+          : undefined;
+
+      return {
+        name: safeIdentifier(details.name) ?? "UnknownError",
+        statusCode:
+          typeof details.statusCode === "number"
+            ? details.statusCode
+            : undefined,
+        status:
+          typeof details.status === "number"
+            ? details.status
+            : safeIdentifier(details.status),
+        code: safeIdentifier(details.code),
+        reason: safeIdentifier(details.reason),
+        isRetryable:
+          typeof details.isRetryable === "boolean"
+            ? details.isRetryable
+            : undefined,
+        cause: details.cause
+          ? summarizeError(details.cause, depth + 1)
+          : undefined,
+        lastError: details.lastError
+          ? summarizeError(details.lastError, depth + 1)
+          : undefined,
+        errors: Array.isArray(details.errors)
+          ? details.errors
+              .slice(0, 5)
+              .map((item) => summarizeError(item, depth + 1))
+          : undefined,
+      };
+    }
+
     console.error(
       "Interview generation failed:",
-      error instanceof Error ? error.name : "UnknownError"
+      JSON.stringify(summarizeError(error))
     );
 
     return {
