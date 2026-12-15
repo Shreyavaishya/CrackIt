@@ -74,6 +74,9 @@ export async function processInterviewFeedback(
 
   const claimId = randomUUID();
   let claimed = false;
+  let phase = "load-interview";
+  let aiStartedAt: number | null = null;
+  let aiDurationMs: number | null = null;
 
   try {
     const interviewDoc = await db
@@ -93,6 +96,8 @@ export async function processInterviewFeedback(
         error: "Interview not found or access denied.",
       };
     }
+
+    phase = "claim-attempt";
 
     const claim = await db.runTransaction(async (tx) => {
       await assertAccountWritable(tx, user.id);
@@ -270,6 +275,8 @@ export async function processInterviewFeedback(
     }
 
     claimed = true;
+    phase = "ai-generation";
+    aiStartedAt = Date.now();
 
     const { output } = await generateText({
       model: getFeedbackModel(),
@@ -306,6 +313,33 @@ Evaluation rules:
 - Provide realistic suggested answers.
 - Provide actionable next steps.
 
+Transcription fairness:
+- The transcript is automatically generated and may contain
+  speech recognition errors, missing words or fragmented sentences.
+- Do not treat suspected transcription artifacts as confirmed
+  candidate mistakes.
+- Do not penalize accents, dialects or multilingual expressions.
+- Use surrounding context to interpret unclear wording cautiously.
+- Do not invent or reconstruct answers that are not supported
+  by the available transcript.
+- When an answer is too unclear to evaluate reliably,
+  acknowledge the uncertainty.
+- Do not infer lack of confidence from transcription artifacts.
+- Base scores on demonstrated knowledge and available evidence.
+
+Feedback quality:
+- Keep category comments concise, specific and constructive.
+- Prefer 3 to 5 meaningful strengths and improvement areas
+  when sufficient evidence is available.
+- Do not invent strengths or weaknesses to reach a target count.
+- Keep the overall assessment to one concise paragraph.
+- Focus question analysis on substantive questions actually asked.
+- Preserve the meaning of the candidate's recorded answers.
+- Provide technically accurate suggested answers appropriate
+  for the selected experience level.
+- Avoid repetitive explanations and unnecessary filler.
+- Provide practical next steps tailored to demonstrated gaps.
+
 Required categories:
 ${feedbackCategories.join(", ")}
       `,
@@ -327,6 +361,17 @@ ${feedbackCategories.join(", ")}
       abortSignal: AbortSignal.timeout(90000),
     });
 
+    aiDurationMs = Date.now() - aiStartedAt;
+
+    console.info(
+      "Interview feedback AI generation completed:",
+      JSON.stringify({
+        durationMs: aiDurationMs,
+      })
+    );
+
+    phase = "validate-output";
+
     const uniqueCategories = new Set(
       output.categoryScores.map(
         (category) => category.name
@@ -345,6 +390,8 @@ ${feedbackCategories.join(", ")}
     );
 
     const now = new Date().toISOString();
+
+    phase = "persist-feedback";
 
     await db.runTransaction(async (batch) => {
       await assertAccountWritable(batch, user.id);
@@ -392,6 +439,8 @@ ${feedbackCategories.join(", ")}
 
     });
 
+    phase = "revalidate-cache";
+
     safelyRevalidatePaths([
       "/dashboard",
       "/history",
@@ -405,11 +454,100 @@ ${feedbackCategories.join(", ")}
       feedbackId: feedbackRef.id,
     };
   } catch (error) {
+    function summarizeError(
+      value: unknown,
+      depth = 0
+    ): unknown {
+      if (
+        !value ||
+        typeof value !== "object" ||
+        depth >= 4
+      ) {
+        return { name: "UnknownError" };
+      }
+
+      const details = value as Record<string, unknown>;
+
+      const allowedNames = new Set([
+        "Error",
+        "TypeError",
+        "TimeoutError",
+        "AbortError",
+        "FirebaseError",
+        "GoogleError",
+        "AI_APICallError",
+        "AI_RetryError",
+        "AI_NoObjectGeneratedError",
+        "AI_NoOutputGeneratedError",
+        "AI_TypeValidationError",
+        "AI_JSONParseError",
+      ]);
+
+      const allowedReasons = new Set([
+        "maxRetriesExceeded",
+        "errorNotRetryable",
+        "abort",
+      ]);
+
+      const numericCode = (input: unknown) =>
+        typeof input === "number" &&
+        Number.isSafeInteger(input) &&
+        input >= 0 &&
+        input <= 599
+          ? input
+          : undefined;
+
+      return {
+        name:
+          typeof details.name === "string" &&
+          allowedNames.has(details.name)
+            ? details.name
+            : "UnknownError",
+
+        statusCode: numericCode(details.statusCode),
+        status: numericCode(details.status),
+        code: numericCode(details.code),
+
+        reason:
+          typeof details.reason === "string" &&
+          allowedReasons.has(details.reason)
+            ? details.reason
+            : undefined,
+
+        isRetryable:
+          typeof details.isRetryable === "boolean"
+            ? details.isRetryable
+            : undefined,
+
+        cause: details.cause
+          ? summarizeError(details.cause, depth + 1)
+          : undefined,
+
+        lastError: details.lastError
+          ? summarizeError(details.lastError, depth + 1)
+          : undefined,
+
+        errors: Array.isArray(details.errors)
+          ? details.errors
+              .slice(0, 5)
+              .map((item) =>
+                summarizeError(item, depth + 1)
+              )
+          : undefined,
+      };
+    }
+
     console.error(
       "Interview feedback failed:",
-      error instanceof Error
-        ? error.name
-        : "UnknownError"
+      JSON.stringify({
+        phase,
+        aiDurationMs:
+          aiDurationMs ??
+          (aiStartedAt !== null
+            ? Date.now() - aiStartedAt
+            : null),
+        error: summarizeError(error),
+      })
     );
 
     if (claimed) {
