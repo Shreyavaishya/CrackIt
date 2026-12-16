@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 
 import Link from "next/link";
 import {
@@ -18,6 +19,12 @@ import {
 import Brand from "@/components/Brand";
 import { Button } from "@/components/ui/button";
 
+export const metadata: Metadata = {
+  alternates: {
+    canonical: "/",
+  },
+};
+
 const features = [
   {
     icon: AudioLines,
@@ -29,7 +36,7 @@ const features = [
     icon: SlidersHorizontal,
     title: "Make it relevant.",
     description:
-      "Choose your target role, experience level, interview type and technologies for a personalized practice session.",
+      "Customize your role, experience level and technologies. Optionally add your resume or job description for more relevant questions.",
   },
   {
     icon: ClipboardCheck,
@@ -50,7 +57,7 @@ const steps = [
     number: "02",
     title: "Have a conversation",
     description:
-      "Answer questions naturally and practice handling follow-up questions.",
+      "Allow microphone access when you're ready, answer questions naturally, and practice handling follow-ups.",
   },
   {
     number: "03",
@@ -249,7 +256,7 @@ export default function LandingPage() {
               <span className="size-1.5 rounded-full bg-primary" />
 
               <span className="text-xs font-medium text-primary">
-                Your personal interview practice space
+                Live AI mock interviews
               </span>
             </div>
 
@@ -261,9 +268,9 @@ export default function LandingPage() {
             </h1>
 
             <p className="mt-6 max-w-lg text-base leading-relaxed text-muted-foreground sm:text-lg">
-              Practice real conversations, discover
-              where you can improve, and walk into
-              your next interview with confidence.
+              Practice realistic voice interviews with AI,
+              get personalized feedback on your answers,
+              and prepare for your next opportunity.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -398,8 +405,6 @@ export default function LandingPage() {
         </section>
 
         {/* Final CTA */}
-        
-{/* Final CTA */}
 <section className="mx-auto max-w-7xl px-5 pb-16 sm:px-8 lg:px-12">
   <div className="flex flex-col gap-8 rounded-2xl bg-primary px-6 py-10 text-primary-foreground sm:px-10 lg:flex-row lg:items-center lg:justify-between">
 
@@ -447,6 +452,10 @@ export default function LandingPage() {
           <div className="flex flex-wrap gap-5 text-xs text-muted-foreground">
             <Link href="/privacy" className="hover:text-primary">
               Privacy policy
+            </Link>
+
+            <Link href="/account-deletion" className="hover:text-primary">
+              Account deletion
             </Link>
 
             <Link href="/sign-in" className="hover:text-primary">
