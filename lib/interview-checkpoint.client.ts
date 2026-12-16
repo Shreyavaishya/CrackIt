@@ -164,21 +164,31 @@ export function clearInterviewCheckpoint(
   userId: string,
   interviewId: string,
   expectedAttemptId: string
-): void {
-  invalidateCheckpointWriters();
+): boolean {
   try {
-    const checkpoint = getInterviewCheckpoint(
-      userId,
-      interviewId
-    );
+    const key = getStorageKey(userId, interviewId);
+    const raw = sessionStorage.getItem(key);
 
-    if (checkpoint?.attemptId === expectedAttemptId) {
-      sessionStorage.removeItem(
-        getStorageKey(userId, interviewId)
-      );
+    if (raw !== null) {
+      const checkpoint: unknown = JSON.parse(raw);
+
+      if (
+        !checkpoint ||
+        typeof checkpoint !== "object" ||
+        !("attemptId" in checkpoint) ||
+        checkpoint.attemptId !== expectedAttemptId
+      ) {
+        return false;
+      }
     }
+
+    invalidateCheckpointWriters();
+
+    sessionStorage.removeItem(key);
+
+    return sessionStorage.getItem(key) === null;
   } catch {
-    // Browser storage may be unavailable.
+    return false;
   }
 }
 

@@ -1,6 +1,7 @@
-﻿"use client";
+"use client";
 
 import { clearCheckpointForDeletedRecord } from "@/lib/interview-checkpoint.client";
+import { clearPendingFeedback } from "@/lib/feedback-recovery.client";
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -16,18 +17,31 @@ import { Button } from "@/components/ui/button";
 import {
   deleteInterview,
   deleteInterviewAttempt,
+  deletePendingInterviewAttempt,
 } from "@/lib/actions/delete.action";
 
-interface DeleteInterviewButtonProps {
+type DeleteInterviewButtonProps = {
   id: string;
   role: string;
-  mode: "interview" | "attempt";
-}
+} & (
+  | {
+      mode: "interview" | "attempt";
+      interviewId?: never;
+      attemptId?: never;
+    }
+  | {
+      mode: "pending";
+      interviewId: string;
+      attemptId: string;
+    }
+);
 
 export default function DeleteInterviewButton({
   id,
   role,
   mode,
+  interviewId,
+  attemptId,
 }: DeleteInterviewButtonProps) {
   const router = useRouter();
 
@@ -38,10 +52,13 @@ export default function DeleteInterviewButton({
   const [error, setError] = useState("");
 
   const isInterview = mode === "interview";
+  const isPending = mode === "pending";
 
   const label = isInterview
     ? "Delete interview"
-    : "Delete attempt";
+    : isPending
+      ? "Delete saved attempt"
+      : "Delete attempt";
 
   function openDialog() {
     setError("");
@@ -63,9 +80,14 @@ export default function DeleteInterviewButton({
     setError("");
 
     try {
-      const result = isInterview
-        ? await deleteInterview(id)
-        : await deleteInterviewAttempt(id);
+      const result = mode === "pending"
+        ? await deletePendingInterviewAttempt(
+            interviewId,
+            attemptId
+          )
+        : isInterview
+          ? await deleteInterview(id)
+          : await deleteInterviewAttempt(id);
 
       if (!result.success) {
         setError(result.error);
@@ -73,6 +95,25 @@ export default function DeleteInterviewButton({
       }
 
       clearCheckpointForDeletedRecord(id, isInterview);
+
+      if (mode === "pending") {
+        const suffix = `_${attemptId}`;
+
+        if (id.endsWith(suffix)) {
+          const userId = id.slice(
+            0,
+            -suffix.length
+          );
+
+          if (userId) {
+            clearPendingFeedback(
+              userId,
+              interviewId,
+              attemptId
+            );
+          }
+        }
+      }
 
       dialogRef.current?.close();
 
@@ -135,7 +176,9 @@ export default function DeleteInterviewButton({
           <p className="mt-3 break-words text-sm leading-relaxed text-muted-foreground">
             {isInterview
               ? `This will permanently delete your ${role} interview, including all associated transcripts and feedback reports.`
-              : `This will permanently delete this ${role} attempt, including its transcript and feedback report. Your interview configuration and other attempts will be preserved.`}
+              : isPending
+                ? `This will permanently delete the saved answers for this ${role} attempt. You will no longer be able to recover its feedback. Your interview configuration and other attempts will be preserved.`
+                : `This will permanently delete this ${role} attempt, including its transcript and feedback report. Your interview configuration and other attempts will be preserved.`}
           </p>
 
           <div className="mt-5 flex items-start gap-3 rounded-lg border border-red-100 bg-red-50 p-3 text-sm text-red-800">

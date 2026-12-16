@@ -3,6 +3,10 @@ import "server-only";
 import { db } from "@/firebase/admin";
 import { getWorkspaceUser } from "@/lib/dashboard";
 import { feedbackCategories } from "@/lib/schemas/feedback";
+import {
+  discoverPendingFeedbackForInterviews,
+  type PendingFeedbackAttempt,
+} from "@/lib/feedback-discovery";
 
 export type SkillName = (typeof feedbackCategories)[number];
 
@@ -22,6 +26,11 @@ export interface HistoryAttempt {
   durationSeconds: number | null;
   createdAt: string | null;
   categoryScores?: HistorySkillScore[];
+}
+
+export interface HistoryPendingAttempt extends HistoryAttempt {
+  recoveryAttemptId: string;
+  recoveryStatus: PendingFeedbackAttempt["status"];
 }
 
 function normalizeDate(value: unknown): string | null {
@@ -298,4 +307,109 @@ export async function getHistoryData(
       hasPracticeTime,
     },
   };
+}
+
+export async function getPendingHistoryData(): Promise<{
+  attempts: HistoryPendingAttempt[];
+  recoveryUnavailable: boolean;
+}> {
+  const user = await getWorkspaceUser();
+
+  try {
+    const snapshot = await db
+      .collection("interviews")
+      .where("userId", "==", user.id)
+      .select(
+        "userId",
+        "role",
+        "level",
+        "type",
+        "techstack"
+      )
+      .get();
+
+    const interviews = new Map(
+      snapshot.docs
+        .filter(
+          (document) =>
+            document.data().userId === user.id
+        )
+        .map((document) => [
+          document.id,
+          document.data(),
+        ])
+    );
+
+    const recovery =
+      await discoverPendingFeedbackForInterviews(
+        Array.from(interviews.keys())
+      );
+
+    if (!recovery.success) {
+      return {
+        attempts: [],
+        recoveryUnavailable: true,
+      };
+    }
+
+    const attempts: HistoryPendingAttempt[] = [];
+
+    for (const pending of recovery.allAttempts) {
+      const interview = interviews.get(
+        pending.interviewId
+      );
+
+      if (!interview || interview.userId !== user.id) {
+        continue;
+      }
+
+      attempts.push({
+        id: `${user.id}_${pending.attemptId}`,
+        interviewId: pending.interviewId,
+
+        recoveryAttemptId: pending.attemptId,
+        recoveryStatus: pending.status,
+
+        role: normalizeText(
+          interview.role,
+          "Practice interview"
+        ),
+
+        level: normalizeText(
+          interview.level,
+          "Not specified"
+        ),
+
+        type: normalizeText(
+          interview.type,
+          "Not specified"
+        ),
+
+        techstack: Array.isArray(interview.techstack)
+          ? interview.techstack.filter(
+              (item: unknown): item is string =>
+                typeof item === "string"
+            )
+          : [],
+
+        totalScore: null,
+        durationSeconds: normalizeDuration(
+          pending.durationSeconds
+        ),
+        createdAt: normalizeDate(pending.updatedAt),
+      });
+    }
+
+    return {
+      attempts,
+      recoveryUnavailable: false,
+    };
+  } catch {
+    console.error("Pending history lookup failed.");
+
+    return {
+      attempts: [],
+      recoveryUnavailable: true,
+    };
+  }
 }

@@ -1,5 +1,6 @@
-﻿import Link from "next/link";
+import Link from "next/link";
 import { redirect } from "next/navigation";
+import { z } from "zod";
 import {
   ArrowLeft,
   Clock3,
@@ -13,8 +14,18 @@ import { getWorkspaceUser } from "@/lib/dashboard";
 
 export default async function InterviewDetails({
   params,
-}: RouteParams) {
-  const { id } = await params;
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{
+    recover?: string | string[];
+    fresh?: string | string[];
+  }>;
+}) {
+  const [{ id }, query] = await Promise.all([
+    params,
+    searchParams,
+  ]);
 
   const user = await getWorkspaceUser();
   const interview = await getInterviewById(id);
@@ -22,6 +33,34 @@ export default async function InterviewDetails({
   if (!interview || interview.userId !== user.id) {
     redirect("/dashboard");
   }
+
+  const requestedRecovery = query.recover;
+  const requestedFresh = query.fresh;
+
+  if (
+    (requestedFresh !== undefined &&
+      requestedFresh !== "1") ||
+    (requestedFresh !== undefined &&
+      requestedRecovery !== undefined)
+  ) {
+    redirect("/history");
+  }
+
+  const freshPractice = requestedFresh === "1";
+
+  const parsedRecovery =
+    z.uuid().safeParse(requestedRecovery);
+
+  if (
+    requestedRecovery !== undefined &&
+    !parsedRecovery.success
+  ) {
+    redirect("/history");
+  }
+
+  const recoveryAttemptId = parsedRecovery.success
+    ? parsedRecovery.data
+    : null;
 
   const duration = interview.duration ?? 15;
 
@@ -77,7 +116,9 @@ export default async function InterviewDetails({
       )}
 
       <Agent
-        key={`${user.id}:${id}`}
+        key={`${user.id}:${id}:${freshPractice ? "fresh" : recoveryAttemptId ?? "default"}`}
+        recoveryAttemptId={recoveryAttemptId}
+        freshPractice={freshPractice}
         interviewId={id}
         userId={user.id}
         userName={user.name}

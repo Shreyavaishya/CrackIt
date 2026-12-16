@@ -1,7 +1,8 @@
-﻿"use server";
+"use server";
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { isFeedbackProcessingLeaseActive } from "@/lib/feedback-recovery";
 
 import { db } from "@/firebase/admin";
 import { getCurrentUser } from "@/lib/actions/auth.action";
@@ -420,6 +421,157 @@ export async function deleteAllInterviews(
     return {
       success: false,
       error: "Unable to delete interview history. Please try again.",
+    } as const;
+  }
+}
+
+export async function deletePendingInterviewAttempt(
+  interviewId: string,
+  attemptId: string
+) {
+  try {
+    const user = await getCurrentUser();
+
+    if (!user) {
+      return {
+        success: false,
+        error: "Please sign in.",
+      } as const;
+    }
+
+    const parsedInterview =
+      documentIdSchema.safeParse(interviewId);
+
+    const parsedAttempt =
+      z.uuid().safeParse(attemptId);
+
+    if (
+      !parsedInterview.success ||
+      !parsedAttempt.success
+    ) {
+      return {
+        success: false,
+        error: "Invalid interview attempt.",
+      } as const;
+    }
+
+    const recordId =
+      `${user.id}_${parsedAttempt.data}`;
+
+    const interviewRef = db
+      .collection("interviews")
+      .doc(parsedInterview.data);
+
+    const attemptRef = db
+      .collection("interviewAttempts")
+      .doc(recordId);
+
+    const feedbackRef = db
+      .collection("feedback")
+      .doc(recordId);
+
+    const result = await db.runTransaction(
+      async (tx) => {
+        await assertAccountWritable(tx, user.id);
+
+        const [interview, attempt, feedback] =
+          await Promise.all([
+            tx.get(interviewRef),
+            tx.get(attemptRef),
+            tx.get(feedbackRef),
+          ]);
+
+        const data = attempt.data();
+
+        if (
+          !interview.exists ||
+          interview.data()?.userId !== user.id ||
+          !attempt.exists ||
+          !data ||
+          data.userId !== user.id ||
+          data.interviewId !== parsedInterview.data
+        ) {
+          return "denied";
+        }
+
+        if (
+          feedback.exists ||
+          data.status === "completed"
+        ) {
+          return "completed";
+        }
+
+        if (data.status === "deleted") {
+          return "deleted";
+        }
+
+        if (
+          data.status !== "failed" &&
+          data.status !== "processing"
+        ) {
+          return "denied";
+        }
+
+        if (
+          data.status === "processing" &&
+          isFeedbackProcessingLeaseActive(
+            data.updatedAt
+          )
+        ) {
+          return "processing";
+        }
+
+        tx.set(attemptRef, {
+          userId: user.id,
+          interviewId: parsedInterview.data,
+          status: "deleted",
+          deletedAt: new Date().toISOString(),
+        });
+
+        return "deleted";
+      }
+    );
+
+    if (result !== "deleted") {
+      return {
+        success: false,
+        error:
+          result === "processing"
+            ? "Feedback is still processing. Please try again later."
+            : result === "completed"
+              ? "Feedback is complete. Refresh history to manage the report."
+              : "Interview attempt not found or access denied.",
+      } as const;
+    }
+
+    try {
+      refreshWorkspace();
+
+      revalidatePath(
+        `/interview/${parsedInterview.data}`
+      );
+
+      revalidatePath(
+        `/interview/${parsedInterview.data}/feedback`
+      );
+    } catch {
+      console.error(
+        "Pending attempt deleted, but cache refresh failed."
+      );
+    }
+
+    return { success: true } as const;
+  } catch (error) {
+    console.error(
+      "Pending attempt deletion failed:",
+      error instanceof Error
+        ? error.name
+        : "UnknownError"
+    );
+
+    return {
+      success: false,
+      error: "Unable to delete saved attempt. Please try again.",
     } as const;
   }
 }

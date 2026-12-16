@@ -1,4 +1,4 @@
-﻿import dayjs from "dayjs";
+import dayjs from "dayjs";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
@@ -481,7 +481,8 @@ export default async function FeedbackPage({
         </Link>
 
         <Link
-          href={`/interview/${id}`}
+          href={`/interview/${encodeURIComponent(id)}?fresh=1`}
+          prefetch={false}
           className="flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-emerald-800"
         >
           <RotateCcw className="size-4" />

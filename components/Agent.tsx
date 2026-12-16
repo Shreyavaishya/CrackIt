@@ -41,6 +41,7 @@ import { useGeminiLive } from "@/hooks/useGeminiLive";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { completeInterview } from "@/lib/actions/feedback.action";
 import { retrySavedFeedback } from "@/lib/actions/feedback-recovery.action";
+import { findPendingFeedback } from "@/lib/actions/feedback-discovery.action";
 import { useFeedbackRecovery } from "@/hooks/useFeedbackRecovery";
 import { useInterviewCheckpoint } from "@/hooks/useInterviewCheckpoint";
 
@@ -113,11 +114,15 @@ export default function Agent({
   userId,
   userName,
   initialDuration = 15,
+  recoveryAttemptId = null,
+  freshPractice = false,
 }: {
   interviewId: string;
   userId: string;
   userName: string;
   initialDuration?: number;
+  recoveryAttemptId?: string | null;
+  freshPractice?: boolean;
 }) {
   const router = useRouter();
   const isOnline = useNetworkStatus();
@@ -151,6 +156,9 @@ export default function Agent({
   const [recoveryReady, setRecoveryReady] =
     useState(false);
 
+  const [discoveryError, setDiscoveryError] = useState("");
+  const [discoveryRevision, setDiscoveryRevision] = useState(0);
+
   const [recoveredCheckpoint, setRecoveredCheckpoint] =
     useState<InterviewCheckpoint | null>(null);
 
@@ -162,8 +170,17 @@ export default function Agent({
 
   const refreshRecovery = recovery.refresh;
 
+  const reconciledAttemptsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    let cancelled = false;
+
+    const initializeRecovery = async () => {
+      setDiscoveryError("");
+      setRecoveryReady(false);
+      setPendingAttemptId(null);
+      setRecoveredCheckpoint(null);
+
       pruneExpiredInterviewCheckpoints();
 
       const pendingId = getPendingFeedback(
@@ -176,31 +193,99 @@ export default function Agent({
         interviewId
       );
 
+      if (recoveryAttemptId) {
+        setRecoveredCheckpoint(null);
+
+        setPendingAttemptId(recoveryAttemptId);
+        setRecoveryReady(true);
+        return;
+      }
+
+      // Resolve any local conversation before starting fresh.
+      // Server-saved attempts remain accessible through history.
+      if (freshPractice) {
+        if (checkpoint) {
+          setRecoveredCheckpoint(checkpoint);
+          setPendingAttemptId(checkpoint.attemptId);
+        }
+
+        setRecoveryReady(true);
+        return;
+      }
+
       const matchingCheckpoint =
         checkpoint &&
         (!pendingId || checkpoint.attemptId === pendingId)
           ? checkpoint
           : null;
 
-      if (checkpoint && !matchingCheckpoint) {
-        clearInterviewCheckpoint(
-          userId,
-          interviewId,
-          checkpoint.attemptId
-        );
-      }
 
       setRecoveredCheckpoint(matchingCheckpoint);
 
-      setPendingAttemptId(
-        pendingId ?? matchingCheckpoint?.attemptId ?? null
-      );
+      const localAttemptId =
+        pendingId ?? matchingCheckpoint?.attemptId ?? null;
 
-      setRecoveryReady(true);
+      if (localAttemptId) {
+        setPendingAttemptId(localAttemptId);
+        setRecoveryReady(true);
+        return;
+      }
+
+      try {
+        const result = await withRequestTimeout(
+          findPendingFeedback(interviewId),
+          15_000
+        );
+
+        if (cancelled) {
+          return;
+        }
+
+        if (!result.success) {
+          setDiscoveryError(result.error);
+          return;
+        }
+
+        const discoveredAttemptId =
+          result.attempt?.attemptId ?? null;
+
+        setPendingAttemptId(discoveredAttemptId);
+
+        if (discoveredAttemptId) {
+          savePendingFeedback(
+            userId,
+            interviewId,
+            discoveredAttemptId
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setDiscoveryError(
+            "Unable to check for saved interview attempts."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setRecoveryReady(true);
+        }
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      void initializeRecovery();
     }, 0);
 
-    return () => window.clearTimeout(timer);
-  }, [userId, interviewId]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    userId,
+    interviewId,
+    discoveryRevision,
+    recoveryAttemptId,
+    freshPractice,
+  ]);
 
   const attemptIdRef = useRef<string | null>(null);
   const submittingRef = useRef(false);
@@ -250,7 +335,130 @@ export default function Agent({
   const transcriptValidation = validateTranscript(messages);
   const canGenerate = transcriptValidation.valid;
 
+  // Reconcile browser pointers only after a confirmed server status.
+  useEffect(() => {
+    if (
+      !recoveryReady ||
+      !pendingAttemptId ||
+      feedbackStatus === "generating"
+    ) {
+      return;
+    }
+
+    const confirmedStatus = recovery.status;
+
+    if (
+      confirmedStatus !== "completed" &&
+      confirmedStatus !== "deleted" &&
+      confirmedStatus !== "not-found"
+    ) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      const attemptId = pendingAttemptId;
+
+      if (
+        confirmedStatus === "completed" ||
+        confirmedStatus === "deleted"
+      ) {
+        clearPendingFeedback(
+          userId,
+          interviewId,
+          attemptId
+        );
+
+        clearInterviewCheckpoint(
+          userId,
+          interviewId,
+          attemptId
+        );
+
+        setRecoveredCheckpoint((previous) =>
+          previous?.attemptId === attemptId
+            ? null
+            : previous
+        );
+      }
+
+      // Preserve explicit recovery and completed-report screens.
+      if (
+        recoveryAttemptId ||
+        confirmedStatus === "completed"
+      ) {
+        return;
+      }
+
+      // Do not interrupt an attempt created in this session.
+      if (attemptIdRef.current !== null) {
+        return;
+      }
+
+      if (confirmedStatus === "not-found") {
+        const checkpoint = getInterviewCheckpoint(
+          userId,
+          interviewId
+        );
+
+        // Preserve local conversations, even incomplete ones.
+        if (
+          checkpoint?.attemptId === attemptId ||
+          recoveredCheckpoint?.attemptId === attemptId
+        ) {
+          return;
+        }
+
+        clearPendingFeedback(
+          userId,
+          interviewId,
+          attemptId
+        );
+
+        // Avoid repeatedly rediscovering an ID if storage
+        // cleanup failed.
+        if (
+          getPendingFeedback(userId, interviewId) ===
+          attemptId
+        ) {
+          return;
+        }
+      }
+
+      if (
+        getPendingFeedback(userId, interviewId) ===
+        attemptId
+      ) {
+        return;
+      }
+
+      if (reconciledAttemptsRef.current.has(attemptId)) {
+        setDiscoveryError(
+          "Saved interview status is inconsistent. Please reload the interview or return to history."
+        );
+        return;
+      }
+
+      reconciledAttemptsRef.current.add(attemptId);
+
+      setRecoveryReady(false);
+      setPendingAttemptId(null);
+      setDiscoveryRevision((previous) => previous + 1);
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [
+    userId,
+    interviewId,
+    recoveryAttemptId,
+    recoveryReady,
+    pendingAttemptId,
+    recoveredCheckpoint,
+    recovery.status,
+    feedbackStatus,
+  ]);
+
   const canRecoverCheckpoint =
+    !recoveryAttemptId &&
     recoveredCheckpoint !== null &&
     recoveredCheckpoint.attemptId === pendingAttemptId &&
     validateTranscript(recoveredCheckpoint.transcript).valid;
@@ -534,6 +742,8 @@ export default function Agent({
       !voiceConsent ||
       !isOnline ||
       !recoveryReady ||
+      Boolean(discoveryError) ||
+      Boolean(recoveryAttemptId) ||
       Boolean(pendingAttemptId) ||
       startingRef.current ||
       submittingRef.current ||
@@ -541,6 +751,17 @@ export default function Agent({
       connecting ||
       finalizing
     ) {
+      return;
+    }
+
+    const existingCheckpoint = getInterviewCheckpoint(
+      userId,
+      interviewId
+    );
+
+    if (existingCheckpoint) {
+      setRecoveredCheckpoint(existingCheckpoint);
+      setPendingAttemptId(existingCheckpoint.attemptId);
       return;
     }
 
@@ -644,6 +865,59 @@ export default function Agent({
           Checking previous interview session...
         </span>
       </div>
+    );
+  }
+
+  if (discoveryError) {
+    return (
+      <section className="mx-auto max-w-xl space-y-4">
+        <div className="rounded-2xl border border-border bg-card p-6 sm:p-8">
+          <div className="flex flex-col items-center text-center">
+            <div className="mb-5 flex size-14 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-700">
+              <AlertCircle className="size-7" />
+            </div>
+
+            <h2 className="text-xl font-semibold tracking-tight">
+              Unable to check saved attempts
+            </h2>
+
+            <p
+              role="alert"
+              className="mt-3 max-w-sm text-sm leading-relaxed text-muted-foreground"
+            >
+              {discoveryError}
+            </p>
+
+            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+              This recovery check does not delete your saved answers
+              or activate your microphone.
+            </p>
+          </div>
+
+          <div className="mt-6 flex flex-col gap-3">
+            <Button
+              type="button"
+              className="w-full"
+              disabled={!isOnline}
+              onClick={() => {
+                setDiscoveryError("");
+                setRecoveryReady(false);
+                setDiscoveryRevision((value) => value + 1);
+              }}
+            >
+              <RefreshCw className="mr-2 size-4" />
+              Retry recovery check
+            </Button>
+
+            <Button asChild variant="ghost" className="w-full">
+              <Link href="/dashboard">
+                <ArrowLeft className="mr-2 size-4" />
+                Return to dashboard
+              </Link>
+            </Button>
+          </div>
+        </div>
+      </section>
     );
   }
 
@@ -848,50 +1122,81 @@ export default function Agent({
               </Button>
             )}
 
-            {(recovery.status === "deleted" ||
-              recovery.status === "paused" ||
-              recovery.status === "error" ||
-              (recovery.status === "not-found" && (!canGenerate || canRecoverCheckpoint))) &&
-              !generating && (
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={() => {
+            {!generating && !recoveryBusy && (
+              <Button
+                variant="outline"
+                className="w-full"
+                disabled={!isOnline}
+                onClick={() => {
+                  if (
+                    submittingRef.current ||
+                    startingRef.current
+                  ) {
+                    return;
+                  }
+
+                  const checkpoint = getInterviewCheckpoint(
+                    userId,
+                    interviewId
+                  );
+
+                  if (checkpoint) {
                     const confirmed = window.confirm(
-                      "Dismiss this recovery session? Saved server data will not be deleted, but you may lose access to this unfinished attempt. Feedback processing may continue in the background."
+                      "Starting fresh will discard the conversation stored in this browser. Any answers already saved on the server and completed reports will remain available in your history. Continue?"
                     );
 
                     if (!confirmed) {
                       return;
                     }
 
+                    const cleared = clearInterviewCheckpoint(
+                      userId,
+                      interviewId,
+                      checkpoint.attemptId
+                    );
+
+                    if (!cleared) {
+                      setFeedbackError(
+                        "The local conversation could not be cleared. Please try again."
+                      );
+                      return;
+                    }
+
                     clearPendingFeedback(
                       userId,
                       interviewId,
-                      pendingAttemptId
+                      checkpoint.attemptId
+                    );
+                  } else {
+                    const confirmed = window.confirm(
+                      "Start a fresh interview? Previous server-saved attempts and reports will remain available in your history."
                     );
 
-                    clearInterviewCheckpoint(
-                      userId,
-                      interviewId,
-                      pendingAttemptId
-                    );
+                    if (!confirmed) {
+                      return;
+                    }
+                  }
 
-                    setRecoveredCheckpoint(null);
+                  // A full navigation intentionally resets all interview state.
+                  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+                  window.location.assign(
+                    `/interview/${encodeURIComponent(interviewId)}?fresh=1`
+                  );
+                }}
+              >
+                Start a fresh interview
+              </Button>
+            )}
 
-                    setPendingAttemptId(null);
-                    setFeedbackStatus("error");
-                    setFeedbackError("");
-                    requestRef.current = null;
-                    attemptIdRef.current = null;
-                    submittedRef.current = true;
-
-                    router.replace("/dashboard");
-                  }}
-                >
-                  Dismiss recovery
-                </Button>
-              )}
+            <Button
+              asChild
+              variant="outline"
+              className="w-full"
+            >
+              <Link href="/history">
+                View interview history
+              </Link>
+            </Button>
 
             <Button
               asChild

@@ -1,4 +1,4 @@
-﻿import test from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
@@ -510,4 +510,53 @@ test("malformed checkpoint cleanup preserves unrelated data", (t) => {
 
   assert.equal(values.get("unrelated-setting"), "keep");
   assert.ok(getInterviewCheckpoint(USER, "another-interview"));
+});
+
+test("stale cleanup does not invalidate newer checkpoint writers", (t) => {
+  mockStorage(t);
+
+  saveInterviewCheckpoint(
+    USER,
+    INTERVIEW,
+    input({ attemptId: SECOND })
+  );
+
+  const revision = getCheckpointRevision();
+
+  assert.equal(
+    clearInterviewCheckpoint(USER, INTERVIEW, ATTEMPT),
+    false
+  );
+
+  assert.equal(getCheckpointRevision(), revision);
+
+  assert.equal(
+    getInterviewCheckpoint(USER, INTERVIEW)?.attemptId,
+    SECOND
+  );
+});
+
+test("checkpoint cleanup reports successful deletion", (t) => {
+  mockStorage(t);
+
+  saveInterviewCheckpoint(USER, INTERVIEW, input());
+
+  assert.equal(
+    clearInterviewCheckpoint(USER, INTERVIEW, ATTEMPT),
+    true
+  );
+
+  assert.equal(
+    getInterviewCheckpoint(USER, INTERVIEW),
+    null
+  );
+});
+
+test("checkpoint cleanup reports unavailable storage", (t) => {
+  mockStorage(t, true);
+
+  assert.equal(
+    clearInterviewCheckpoint(USER, INTERVIEW, ATTEMPT),
+    false
+  );
 });

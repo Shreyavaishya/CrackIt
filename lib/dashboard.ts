@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 
 import { db } from "@/firebase/admin";
 import { getCurrentUser } from "@/lib/actions/auth.action";
+import { discoverPendingFeedbackForInterviews } from "@/lib/feedback-discovery";
 
 type DashboardInterview = Pick<
   Interview,
@@ -166,13 +167,22 @@ export async function getDashboardData() {
     0
   );
 
+  const recovery = await discoverPendingFeedbackForInterviews(
+    interviews.map((interview) => interview.id)
+  );
+
   return {
     user,
+
+    recoveryUnavailable: !recovery.success,
 
     interviews: interviews.map((interview) => ({
       interview,
       feedback:
         latestFeedback.get(interview.id) ?? null,
+      pendingFeedback: recovery.success
+        ? recovery.attempts.get(interview.id) ?? null
+        : null,
     })),
 
     stats: {

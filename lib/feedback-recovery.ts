@@ -1,4 +1,4 @@
-﻿export const FEEDBACK_PROCESSING_LEASE_MS = 180_000;
+export const FEEDBACK_PROCESSING_LEASE_MS = 180_000;
 
 export type FeedbackAttemptStatus =
   | "not-found"
@@ -19,6 +19,8 @@ export function isFeedbackProcessingLeaseActive(
 
   return (
     Number.isFinite(timestamp) &&
+    Number.isFinite(now) &&
+    timestamp <= now &&
     now - timestamp < FEEDBACK_PROCESSING_LEASE_MS
   );
 }

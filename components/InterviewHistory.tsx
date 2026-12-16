@@ -16,12 +16,17 @@ import {
   Clock3,
   ChevronLeft,
   ChevronRight,
+  RefreshCw,
+  AlertCircle,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import DeleteInterviewButton from "@/components/DeleteInterviewButton";
-import type { HistoryAttempt } from "@/lib/history";
+import type {
+  HistoryAttempt,
+  HistoryPendingAttempt,
+} from "@/lib/history";
 
 interface HistoryStats {
   totalAttempts: number;
@@ -34,6 +39,8 @@ interface HistoryStats {
 
 interface Props {
   attempts: HistoryAttempt[];
+  pendingAttempts: HistoryPendingAttempt[];
+  recoveryUnavailable: boolean;
   stats: HistoryStats;
 }
 
@@ -62,9 +69,29 @@ function formatDate(value: string | null) {
 }
 
 export default function InterviewHistory({
-  attempts,
+  attempts: completedAttempts,
+  pendingAttempts,
+  recoveryUnavailable,
   stats,
 }: Props) {
+  const attempts = useMemo(
+    () => [...completedAttempts, ...pendingAttempts],
+    [completedAttempts, pendingAttempts]
+  );
+
+  const pendingById = useMemo(
+    () => new Map(
+      pendingAttempts.map((attempt) => [
+        attempt.id,
+        attempt,
+      ])
+    ),
+    [pendingAttempts]
+  );
+
+  const [attemptStatus, setAttemptStatus] =
+    useState("all");
+
   const [search, setSearch] = useState("");
   const [type, setType] = useState("all");
   const [level, setLevel] = useState("all");
@@ -93,6 +120,17 @@ export default function InterviewHistory({
 
         return (
           text.includes(query) &&
+          (
+            attemptStatus === "all" ||
+            (
+              attemptStatus === "pending" &&
+              pendingById.has(item.id)
+            ) ||
+            (
+              attemptStatus === "completed" &&
+              !pendingById.has(item.id)
+            )
+          ) &&
           (type === "all" || item.type === type) &&
           (level === "all" || item.level === level)
         );
@@ -122,7 +160,15 @@ export default function InterviewHistory({
           a.id.localeCompare(b.id)
         );
       });
-  }, [attempts, search, type, level, sort]);
+  }, [
+    attempts,
+    search,
+    type,
+    level,
+    sort,
+    attemptStatus,
+    pendingById,
+  ]);
 
   const totalPages = Math.max(
     1,
@@ -135,6 +181,7 @@ export default function InterviewHistory({
 
   function clearFilters() {
     setSearch("");
+    setAttemptStatus("all");
     setType("all");
     setLevel("all");
     setSort("newest");
@@ -211,6 +258,26 @@ export default function InterviewHistory({
         ))}
       </div>
 
+      {recoveryUnavailable && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+        >
+          <AlertCircle className="mt-0.5 size-5 shrink-0" />
+
+          <div>
+            <p className="font-medium">
+              Pending feedback is temporarily unavailable.
+            </p>
+
+            <p className="mt-1">
+              Your completed reports remain accessible.
+              Refresh this page to check for saved attempts again.
+            </p>
+          </div>
+        </div>
+      )}
+
       {attempts.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border bg-card px-6 py-16 text-center">
           <div className="mx-auto flex size-16 items-center justify-center rounded-2xl bg-secondary text-primary">
@@ -235,6 +302,45 @@ export default function InterviewHistory({
         </div>
       ) : (
         <>
+          <div className="flex flex-wrap gap-2">
+            {[
+              {
+                value: "all",
+                label: `All attempts (${attempts.length})`,
+              },
+              {
+                value: "completed",
+                label: `Completed (${completedAttempts.length})`,
+              },
+              {
+                value: "pending",
+                label: recoveryUnavailable
+                  ? "Pending feedback (unavailable)"
+                  : `Pending feedback (${pendingAttempts.length})`,
+              },
+            ].map((option) => (
+              <Button
+                key={option.value}
+                type="button"
+                size="sm"
+                variant={
+                  attemptStatus === option.value
+                    ? "default"
+                    : "outline"
+                }
+                aria-pressed={
+                  attemptStatus === option.value
+                }
+                onClick={() => {
+                  setAttemptStatus(option.value);
+                  setPage(1);
+                }}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
+
           <div className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4">
             <div>
               <label htmlFor="history-search" className="mb-2 block text-xs font-medium">
@@ -347,6 +453,7 @@ export default function InterviewHistory({
           ) : (
             <div className="space-y-3">
               {visible.map((attempt) => {
+                const pending = pendingById.get(attempt.id);
                 const interviewUrl =
                   `/interview/${encodeURIComponent(attempt.interviewId)}`;
 
@@ -361,7 +468,11 @@ export default function InterviewHistory({
                     <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
                       <div className="flex min-w-0 flex-1 items-start gap-4">
                         <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary">
-                          <ClipboardCheck className="size-5" />
+                          {pending ? (
+                            <RefreshCw className="size-5" />
+                          ) : (
+                            <ClipboardCheck className="size-5" />
+                          )}
                         </div>
 
                         <div className="min-w-0">
@@ -372,6 +483,14 @@ export default function InterviewHistory({
                           <p className="mt-1 text-sm text-muted-foreground">
                             {attempt.level} &middot; {attempt.type}
                           </p>
+
+                          {pending && (
+                            <span className="mt-2 inline-flex rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800">
+                              {pending.recoveryStatus === "processing"
+                                ? "Feedback processing"
+                                : "Feedback pending"}
+                            </span>
+                          )}
 
                           <div className="mt-3 flex flex-wrap gap-4 text-xs text-muted-foreground">
                             <span className="flex items-center gap-1.5">
@@ -399,6 +518,17 @@ export default function InterviewHistory({
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4 lg:border-0 lg:pt-0">
+                        {pending ? (
+                          <div>
+                            <p className="text-sm font-medium">
+                              Answers saved
+                            </p>
+
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              No new interview required.
+                            </p>
+                          </div>
+                        ) : (
                         <div>
                           <p className="text-xs text-muted-foreground">
                             Overall score
@@ -411,10 +541,40 @@ export default function InterviewHistory({
                           </p>
                         </div>
 
+                        )}
+
                         <div className="flex flex-wrap gap-2">
+                          {pending ? (
+                            <>
+                              <Button asChild>
+                                <Link
+                                  prefetch={false}
+                                  href={`${interviewUrl}?recover=${encodeURIComponent(pending.recoveryAttemptId)}`}
+                                >
+                                  <RefreshCw className="size-4" />
+
+                                  {pending.recoveryStatus === "processing"
+                                    ? "Check status"
+                                    : "Recover feedback"}
+                                </Link>
+                              </Button>
+
+                              {pending.recoveryStatus === "retryable" && (
+                                <DeleteInterviewButton
+                                  id={attempt.id}
+                                  role={attempt.role}
+                                  mode="pending"
+                                  interviewId={attempt.interviewId}
+                                  attemptId={pending.recoveryAttemptId}
+                                />
+                              )}
+                            </>
+                          ) : (
+                            <>
                           <Button asChild variant="outline" size="icon">
                             <Link
-                              href={interviewUrl}
+                              href={`${interviewUrl}?fresh=1`}
+                              prefetch={false}
                               aria-label={`Retake ${attempt.role}`}
                               title="Retake interview"
                             >
@@ -434,6 +594,8 @@ export default function InterviewHistory({
                             role={attempt.role}
                             mode="attempt"
                           />
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>

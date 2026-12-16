@@ -9,10 +9,12 @@ import {
   Clock3,
   ArrowUpRight,
   RotateCcw,
+  RefreshCw,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import DeleteInterviewButton from "@/components/DeleteInterviewButton";
+import type { PendingFeedbackAttempt } from "@/lib/feedback-discovery";
 
 interface InterviewCardProps {
   interview: Pick<
@@ -32,12 +34,46 @@ interface InterviewCardProps {
     | "totalScore"
     | "createdAt"
   > | null;
+
+  pendingFeedback?: PendingFeedbackAttempt | null;
+  recoveryUnavailable?: boolean;
 }
 
 export default function InterviewCard({
   interview,
   feedback,
+  pendingFeedback = null,
+  recoveryUnavailable = false,
 }: InterviewCardProps) {
+  const isProcessing =
+    pendingFeedback?.status === "processing";
+
+  const roomUrl = `/interview/${encodeURIComponent(interview.id)}`;
+  const freshUrl = `${roomUrl}?fresh=1`;
+
+  const recoveryUrl = pendingFeedback
+    ? `${roomUrl}?recover=${encodeURIComponent(pendingFeedback.attemptId)}`
+    : null;
+
+  const statusLabel = pendingFeedback
+    ? isProcessing
+      ? "Processing feedback"
+      : "Feedback pending"
+    : recoveryUnavailable
+      ? "Recovery status unknown"
+      : feedback
+        ? "Completed"
+        : "Ready to practice";
+
+  const actionLabel = pendingFeedback
+    ? isProcessing
+      ? "Check status"
+      : "Recover feedback"
+    : feedback
+      ? "View feedback"
+      : recoveryUnavailable
+        ? "Open interview"
+        : "Start interview";
   const normalizedType = /mix/i.test(interview.type)
     ? "Mixed"
     : interview.type;
@@ -79,8 +115,14 @@ export default function InterviewCard({
           <Icon className="size-5" strokeWidth={1.8} />
         </div>
 
-        <span className="rounded-full bg-secondary px-2.5 py-1 text-[11px] font-medium text-primary">
-          {feedback ? "Completed" : "Ready to practice"}
+        <span
+          className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+            pendingFeedback || recoveryUnavailable
+              ? "bg-amber-50 text-amber-800"
+              : "bg-secondary text-primary"
+          }`}
+        >
+          {statusLabel}
         </span>
       </div>
 
@@ -128,7 +170,25 @@ export default function InterviewCard({
       )}
 
       <div className="mt-5 flex-1">
-        {score !== null ? (
+        {pendingFeedback ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+            <div className="flex items-center gap-2 text-sm font-medium text-amber-900">
+              <RefreshCw
+                className="size-4 shrink-0"
+                aria-hidden="true"
+              />
+              {isProcessing
+                ? "Feedback in progress"
+                : "Your answers are saved"}
+            </div>
+
+            <p className="mt-2 text-xs leading-relaxed text-amber-800">
+              {isProcessing
+                ? "Open this interview to check the current feedback status."
+                : "Recover your feedback without repeating the interview."}
+            </p>
+          </div>
+        ) : score !== null ? (
           <div className="rounded-lg bg-background p-3">
             <div className="flex items-center justify-between">
               <span className="text-xs text-muted-foreground">
@@ -156,36 +216,46 @@ export default function InterviewCard({
           </div>
         ) : (
           <p className="text-sm leading-relaxed text-muted-foreground">
-            Your personalized interview is ready.
-            Complete a session to receive feedback.
+            {recoveryUnavailable
+              ? "Open this interview to check for saved attempts."
+              : "Your personalized interview is ready. Complete a session to receive feedback."}
           </p>
         )}
       </div>
 
+      {pendingFeedback && reportUrl && (
+        <Link
+          href={reportUrl}
+          className="mt-4 text-xs font-medium text-primary underline-offset-4 hover:underline"
+        >
+          View previous feedback
+        </Link>
+      )}
+
       <div className="mt-5 flex items-center gap-2 border-t border-border pt-4">
         <Button
           asChild
-          variant={feedback ? "outline" : "default"}
+          variant={pendingFeedback || !feedback ? "default" : "outline"}
           className="min-w-0 flex-1"
         >
           <Link
-            href={
-              reportUrl ?? `/interview/${interview.id}`
-            }
+            href={recoveryUrl ?? reportUrl ?? roomUrl}
+            prefetch={false}
           >
-            {feedback ? "View feedback" : "Start interview"}
+            {actionLabel}
             <ArrowUpRight className="size-4" />
           </Link>
         </Button>
 
-        {feedback && (
+        {feedback && !pendingFeedback && (
           <Button
             variant="outline"
             size="icon"
             asChild
           >
             <Link
-              href={`/interview/${interview.id}`}
+              href={freshUrl}
+              prefetch={false}
               aria-label={`Retake ${interview.role} interview`}
               title="Retake interview"
             >

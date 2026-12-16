@@ -47,7 +47,7 @@ export default async function DashboardPage({
     page?: string | string[];
   }>;
 }) {
-  const [{ user, interviews, stats }, params] =
+  const [{ user, interviews, stats, recoveryUnavailable }, params] =
     await Promise.all([
       getDashboardData(),
       searchParams,
@@ -240,13 +240,26 @@ export default async function DashboardPage({
           </span>
         </div>
 
+        {recoveryUnavailable && (
+          <p
+            role="status"
+            className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          >
+            Saved feedback status is temporarily unavailable.
+            Open an interview to check its recovery status,
+            or refresh this page to try again.
+          </p>
+        )}
+
         {interviews.length > 0 ? (
           <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-            {visibleInterviews.map(({ interview, feedback }) => (
+            {visibleInterviews.map(({ interview, feedback, pendingFeedback }) => (
               <InterviewCard
                 key={interview.id}
                 interview={interview}
                 feedback={feedback}
+                pendingFeedback={pendingFeedback}
+                recoveryUnavailable={recoveryUnavailable}
               />
             ))}
           </div>
