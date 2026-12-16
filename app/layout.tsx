@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { Mona_Sans } from "next/font/google";
 import { Toaster } from "sonner";
 
+import { siteConfig } from "@/lib/site";
+
 import "./globals.css";
 
 const monaSans = Mona_Sans({
@@ -12,13 +14,29 @@ const monaSans = Mona_Sans({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(siteConfig.url),
+
   title: {
-    default: "CrackIt — Practice with purpose",
+    default: siteConfig.title,
     template: "%s | CrackIt",
   },
-  description:
-    "Prepare for your next opportunity with realistic AI-powered mock interviews, personalized feedback, and focused practice.",
-  applicationName: "CrackIt",
+
+  description: siteConfig.description,
+  applicationName: siteConfig.name,
+
+  openGraph: {
+    type: "website",
+    siteName: siteConfig.name,
+    title: siteConfig.title,
+    description: siteConfig.description,
+  },
+
+  twitter: {
+    card: "summary_large_image",
+    title: siteConfig.title,
+    description: siteConfig.description,
+    images: ["/opengraph-image"],
+  },
 };
 
 export default function RootLayout({
