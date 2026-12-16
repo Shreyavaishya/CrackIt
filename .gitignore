@@ -40,3 +40,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 AGENTS.md
+
+# Firebase emulator logs
+*-debug.log
+
+# Isolated Firebase tooling
+/tools/firebase/node_modules/

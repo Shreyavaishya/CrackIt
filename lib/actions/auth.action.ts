@@ -227,12 +227,12 @@ export async function getCurrentUser(): Promise<User | null> {
       return null;
     }
 
-    const userDoc = await db
-      .collection("users")
-      .doc(decodedClaims.uid)
-      .get();
+    const [userDoc, deletionStarted] = await Promise.all([
+      db.collection("users").doc(decodedClaims.uid).get(),
+      isAccountDeletionStarted(decodedClaims.uid),
+    ]);
 
-    if (!userDoc.exists) {
+    if (deletionStarted || !userDoc.exists) {
       return null;
     }
 

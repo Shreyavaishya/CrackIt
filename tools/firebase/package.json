@@ -1,0 +1,9 @@
+{
+  "name": "crackit-firebase-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated Firebase emulator tooling for CrackIt",
+  "devDependencies": {
+    "firebase-tools": "15.39.0"
+  }
+}
